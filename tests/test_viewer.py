@@ -19,6 +19,7 @@ from email.message import Message
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, call, patch
+from uuid import uuid4
 
 from fab_library_viewer import __main__ as cli, fab_listing, operations as catalog, server, storage
 
@@ -1087,6 +1088,14 @@ class ViewerServerTests(unittest.TestCase):
             blocked = patch.object(catalog, name, side_effect=AssertionError("No external Fab or launcher access in server tests"))
             blocked.start()
             self.addCleanup(blocked.stop)
+        if os.name == "nt":
+            # Keep the real Windows lock within each fixture and out of parallel suites.
+            create_mutex = catalog._create_mutex
+            mutex_name = rf"Local\FabLibraryViewer-Test-{uuid4().hex}"
+            mutex = patch.object(catalog, "_create_mutex",
+                                 lambda attributes, owner, _name: create_mutex(attributes, owner, mutex_name))
+            mutex.start()
+            self.addCleanup(mutex.stop)
         with patch.object(server, "PACKAGE_ROOT", self.root):
             self.server = server.create_view_server(self.destination, 0)
         self.host = f"127.0.0.1:{self.server.server_port}"

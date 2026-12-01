@@ -205,10 +205,12 @@
   - 이 PC에서 같은 스크립트로 만든 시험판으로 확인했습니다.
   - Codex는 `python.exe`를, Claude는 세 파일 모두를 확인했습니다.
 - Codex는 시험판을 한글·공백이 든 경로에 풀고, `python`·`py`가 없는 환경에서 뷰어를 띄웠습니다.
-  - 응답의 보안 헤더를 확인했고, 함께 든 파이썬으로 자동 테스트 126개도 통과했습니다.
+  - 응답의 보안 헤더를 확인했고, 함께 든 파이썬으로 자동 테스트 전체도 통과했습니다.
 - Claude는 시험판의 뷰어 폴더에 `json.py`를 넣어 봤습니다.
   - 함께 든 파이썬은 그 파일 대신 표준 모듈을 그대로 읽었습니다.
 - 빌드의 안전장치(파이썬 해시가 다를 때, ZIP 속 위험한 이름과 링크)는 자동 테스트 4개로 확인합니다.
+- Claude는 공개된 v0.2.0의 ZIP을 받아, SHA-256이 릴리스의 해시 파일과 같은 것을 확인했습니다.
+- 그 릴리스는 깃허브 Actions의 Windows 실행 환경에서 파이썬 없이 실행하는 시험도 통과했습니다.
 
 ## 검토에서 찾아 고친 것
 
@@ -312,8 +314,8 @@
   - 서명을 확인한 것은 함께 든 `python.exe`, `pythonw.exe`, `python314.dll`입니다.
 - 내려받은 ZIP에 Windows가 어떤 보안 경고를 띄우는지는 확인하지 못했습니다.
 - 파이썬 포함 ZIP은 Windows 64비트(x64)용입니다. 32비트와 ARM64에서는 시험하지 않았습니다.
-- 이 문서를 쓴 때에는 깃허브가 실제로 만든 릴리스 파일을 확인하지 못했습니다.
-  - 릴리스를 올리는 단계는 Codex가 이 PC에서 모의로만 돌려 봤습니다.
+- **배포판으로 실제 런처가 있는 PC에서 동기화까지 해 본 사람은 아직 없습니다.**
+  - 공개된 v0.2.0은 해시와 깃허브의 실행 시험까지만 확인했습니다.
 - 배포판 빌드 스크립트와 릴리스 워크플로는 공격을 흉내 낸 검토를 하지 않았습니다.
 - 공격 시험 스크립트와 화면 검사 도구는 공개 저장소에 올리지 않았습니다.
   - 공개 저장소에서 다시 돌려 볼 수 있는 것은 자동 테스트, 배포판 시험, CodeQL입니다.
@@ -350,6 +352,11 @@
 - 요청 하나에 제품 ID 256개
 - 저장하는 제품 정보 문자열 2,048자·목록 256개
 - 연결 시간 제한 10초
+
+**응답 뒤 연결 정리**
+- 응답을 보낸 뒤에는 보내는 쪽을 먼저 닫습니다.
+- 남은 요청 데이터는 최대 64 KiB, 0.25초까지 읽어 버린 뒤 연결을 닫습니다.
+- 거절한 요청의 본문이 늦게 도착해도 응답이 사라지지 않게 하려는 것입니다.
 
 ### 응답 헤더
 
@@ -425,10 +432,13 @@ connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; 
 
 ### 보호 장치와 확인한 것
 
-자동 테스트는 `tests/`의 126개 전부입니다(`test_viewer.py` 122개, `test_portable_build.py` 4개).
+자동 테스트는 `tests/`의 133개 전부입니다(`test_viewer.py` 124개, `test_portable_build.py` 5개, `test_ci_diagnostics.py` 4개).
 
 - 올릴 때마다 GitHub의 Windows 환경에서 Python 3.9, 3.13, 3.14로 돌립니다.
 - 배포판도 올릴 때마다 만들어, 파이썬이 없는 환경에서 실행해 봅니다.
+- 깃허브 작업이 실패하면 `tools/ci_diagnostics.py`가 오류 끝부분을 오류 표시로 남깁니다.
+  - 이때 홈 경로는 `%USERPROFILE%`로 가립니다.
+  - 이름에 token·secret 등이 든 환경 변수의 값과 GitHub 토큰은 `[redacted]`로 가립니다.
 - 아래 '그 밖의 확인'은 공개 저장소에 올리지 않은 작업용 도구로 했습니다.
 
 - **Host·Origin 검사, DNS 리바인딩, 다른 출처 GET 거절**
@@ -473,6 +483,12 @@ connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; 
 - **배포판: 파이썬 해시 확인, ZIP 풀기 검사**
   - 자동 테스트: `test_mismatched_python_digest_never_creates_an_output_directory`, `test_zip_rejects_unsafe_names_and_links_before_writing_any_file`, `test_zip_rejects_case_aliases_and_file_directory_collisions`, `test_zip_copies_regular_nested_files_into_the_fresh_root`
   - 그 밖의 확인: 시험판의 서명 확인, `json.py` 끼워 넣기 시험
+- **응답 뒤 연결 정리(최대 64 KiB, 0.25초)**
+  - 자동 테스트: `test_socket_shutdown_sends_fin_before_bounded_discard`, `test_socket_shutdown_deadline_does_not_restart_when_bytes_arrive`
+  - 그 밖의 확인: —
+- **깃허브 실패 기록의 경로·비밀 값 가림**
+  - 자동 테스트: `test_success_keeps_output_and_emits_no_error_annotations`, `test_unittest_failures_are_separate_and_redacted`, `test_non_test_failure_keeps_final_output_within_size_limit`, `test_many_unittest_failures_leave_room_for_runner_annotation`
+  - 그 밖의 확인: —
 
 **정적 분석(GitHub CodeQL)**
 - `.github/workflows/codeql.yml`이 Python과 JavaScript를 분석하도록 설정돼 있습니다.
