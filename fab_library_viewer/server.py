@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import errno
+import hashlib
 import json
 import re
 import socket
@@ -15,6 +17,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from . import operations as ops
+from .fab_listing import THUMBNAIL_HOSTS
 from .storage import (
     CatalogError, CatalogInputError, ListingNotFoundError, blank_catalog,
     catalog_summary, ensure_catalog, persist_document, project_catalog, read_document,
@@ -24,6 +27,39 @@ PACKAGE_ROOT = Path(__file__).resolve().parent
 DEFAULT_VIEW_PORT = 38765
 DEFAULT_ENRICH_LIMIT = 10
 MAX_REQUEST_BYTES = 16 * 1024
+_LOCAL_PATH = re.compile(r"\b[a-z]:[\\/]|\\\\|file://|(?<![:/])//[^/\s]|(?<![\w:/])/(?=[^\s/])", re.IGNORECASE)
+
+
+def content_security_policy(html: Optional[bytes] = None) -> str:
+    page = html.replace(b"\r\n", b"\n").replace(b"\r", b"\n") if html is not None else b""
+    sources = {}
+    for tag in (b"script", b"style"):
+        blocks = re.findall(rb"<" + tag + rb">(.*?)</" + tag + rb">", page, re.DOTALL | re.IGNORECASE)
+        sources[tag] = " ".join(
+            f"'sha256-{base64.b64encode(hashlib.sha256(block).digest()).decode('ascii')}'"
+            for block in blocks
+        ) or "'none'"
+    images = " ".join(f"https://{host}" for host in THUMBNAIL_HOSTS)
+    style_attributes = "'unsafe-inline'" if html is not None else "'none'"
+    return (
+        f"default-src 'none'; script-src {sources[b'script']}; script-src-attr 'none'; "
+        f"style-src {sources[b'style']}; style-src-attr {style_attributes}; img-src {images}; "
+        "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+    )
+
+
+def public_description(message: str) -> str:
+    if not _LOCAL_PATH.search(message):
+        return message
+    repeated = "Two consecutive failures with the same cause: "
+    if message.startswith(repeated):
+        return repeated + public_description(message[len(repeated):])
+    if message.startswith("Network error"):
+        return "Network error"
+    status = re.match(r"HTTP \d{3}\b", message)
+    if status:
+        return status.group() + (" (Cloudflare challenge)" if "Cloudflare" in message else "")
+    return "The operation failed. Local path details are private."
 
 
 def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTPServer:
@@ -61,7 +97,9 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", content_security_policy(body if content_type.startswith("text/html") else None))
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.send_header("Connection", "close")
@@ -70,6 +108,8 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
             self.wfile.write(body)
 
         def _json(self, status: int, payload: dict[str, Any]) -> None:
+            if "error" in payload:
+                payload = {**payload, "error": public_description(payload["error"])}
             self._reply(status, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
         def send_error(self, code: int, message: str = None, explain: str = None) -> None:
@@ -109,6 +149,17 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
                 return
             path = self.path.split("?", 1)[0]
             collection_route = path in ("/api/collections", "/api/collections/items")
+            origins = self.headers.get_all("Origin", [])
+            if self.command == "GET":
+                allowed_origins = {f"http://{host_headers[0].casefold()}"}
+                if any(site.strip().casefold() == "cross-site" for site in self.headers.get_all("Sec-Fetch-Site", [])):
+                    self._json(403, {"error": "Origin is not this local viewer."})
+                    return
+            else:
+                allowed_origins = {f"http://{host}" for host in hosts}
+            if origins and (len(origins) != 1 or origins[0] not in allowed_origins):
+                self._json(403, {"error": "Origin is not this local viewer."})
+                return
             try:
                 if self.command == "GET":
                     if path == "/":
@@ -125,10 +176,6 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
                     return
                 if not collection_route and path not in ("/api/tags", "/api/sync", "/api/enrich-manual", "/api/open-folder", "/api/uninstall"):
                     self._json(404, {"error": "Route not found."})
-                    return
-                origins = self.headers.get_all("Origin", [])
-                if origins and (len(origins) != 1 or origins[0] not in {f"http://{host}" for host in hosts}):
-                    self._json(403, {"error": "Origin is not this local viewer."})
                     return
                 body = self._body(ops.MAX_MANUAL_REQUEST_BYTES if path == "/api/enrich-manual" else MAX_REQUEST_BYTES)
                 if collection_route:
@@ -171,7 +218,11 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
                             summary = snapshot()["summary"]
                         payload = {
                             "imported": imported,
-                            "enriched": {field: enriched[field] for field in ("succeeded", "failed", "errors", "stopped")},
+                            "enriched": {
+                                "succeeded": enriched["succeeded"], "failed": enriched["failed"],
+                                "errors": [{**item, "reason": public_description(item["reason"])} for item in enriched["errors"]],
+                                "stopped": public_description(enriched["stopped"]),
+                            },
                             "remaining": enriched["remaining"],
                             "summary": summary,
                         }
@@ -187,8 +238,10 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
                 self._json(400, payload)
             except ListingNotFoundError as exc:
                 self._json(404, {"error": str(exc)})
-            except (CatalogError, OSError, ValueError) as exc:
-                self._json(500, {"error": str(exc)})
+            except ops.LauncherSourcesMissing as exc:
+                self._json(500, {"error": exc.public_message})
+            except (CatalogError, OSError, ValueError):
+                self._json(500, {"error": "Could not read or update the viewer's local data."})
             except Exception:
                 self._json(500, {"error": "Internal viewer error."})
 

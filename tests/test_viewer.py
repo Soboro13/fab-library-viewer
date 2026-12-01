@@ -2,6 +2,7 @@
 
 import contextlib
 import base64
+import hashlib
 import http.client
 import io
 import json
@@ -13,6 +14,7 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+from email.message import Message
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
@@ -24,6 +26,47 @@ FIRST = "11111111-1111-4111-8111-111111111111"
 SECOND = "22222222-2222-4222-8222-222222222222"
 UNOWNED = "33333333-3333-4333-8333-333333333333"
 OTHER_USER = "44444444-4444-4444-8444-444444444444"
+NONLOCAL_PATHS = (
+    r"\\offline.invalid\share\Asset", "//offline.invalid/share/Asset",
+    r"\\?\C:\Asset", r"\\.\C:\Asset", r"\Asset", "relative/Asset", r"C:Asset",
+)
+BAD_THUMBNAIL = "https://media.fab.com.invalid/fixture.png"
+
+
+@contextlib.contextmanager
+def forbid_path_probes(paths, *, include_parents=True):
+    blocked = {Path(value) for value in paths}
+    if include_parents:
+        blocked.update(path.parent for path in tuple(blocked) if path.is_absolute())
+
+    def guard(method):
+        def checked(path, *args, **kwargs):
+            if path in blocked:
+                raise AssertionError(f"Non-local path probed: {path}")
+            return method(path, *args, **kwargs)
+        return checked
+
+    with contextlib.ExitStack() as stack:
+        for name in ("exists", "is_dir", "lstat", "stat", "resolve"):
+            stack.enter_context(patch.object(Path, name, guard(getattr(Path, name))))
+        yield
+
+
+def fixture_junction(test, target, link):
+    if os.name == "nt":
+        import _winapi
+
+        try:
+            _winapi.CreateJunction(str(target), str(link))
+            return
+        except OSError as exc:
+            if exc.winerror not in (1, 5, 50, 1314):
+                raise
+            reason = f"Cannot create junction on this filesystem or with these permissions: {exc}"
+    else:
+        reason = "Windows is required to create directory junctions."
+    print(f"Skipping {test.id()}: {reason}", file=sys.stderr)
+    test.skipTest(reason)
 
 
 def manual_sources(uid=FIRST):
@@ -51,8 +94,8 @@ def cache_row(uid, title, paths, namespace=catalog.FAB_NAMESPACE):
         "namespace": namespace, "title": title, "developer": "Synthetic Cache Studio",
         "categories": [{"path": path} for path in paths],
         "customAttributes": {"ListingIdentifier": {"value": uid}},
-        "keyImages": [{"type": "Screenshot", "url": "https://example.invalid/screen.png"},
-                      {"type": "Thumbnail", "url": "https://example.invalid/thumb.png"}],
+        "keyImages": [{"type": "Screenshot", "url": "https://cdn1.epicgames.com/screen.png"},
+                      {"type": "Thumbnail", "url": "https://cdn1.epicgames.com/thumb.png"}],
     }
 
 
@@ -150,7 +193,7 @@ class CatalogTests(unittest.TestCase):
                     "INSERT INTO local_listing "
                     "(uid, user_uid, entitlement_uid, title, thumbnail, user_seller_name, category_name) "
                     "VALUES (?, 'synthetic-seller', 'synthetic-entitlement', ?, ?, '', '')",
-                    (f"https://www.fab.com/ko/listings/{uid}", title, "https://example.invalid/thumb.png"),
+                    (f"https://www.fab.com/ko/listings/{uid}", title, "https://cdn1.epicgames.com/thumb.png"),
                 )
             connection.executemany(
                 "INSERT INTO listing_acquisition VALUES (?, ?)",
@@ -194,6 +237,102 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual((item["local_path"], item["cache_size_bytes"]), ("", 0))
         self.assertEqual(item["asset_formats"], ["fbx", "unreal-engine"])
 
+    @unittest.skipUnless(os.name == "nt", "Windows local-drive policy")
+    def test_import_rejects_nonlocal_paths_before_probing_new_and_saved_values(self):
+        for location in NONLOCAL_PATHS:
+            with self.subTest(location=location):
+                with contextlib.closing(sqlite3.connect(self.db)) as connection, connection:
+                    connection.execute("UPDATE download_meta SET path=? WHERE listing_uid=?", (location, FIRST))
+                stored = storage.project_catalog({"items": [{"title": "Stored", "listing_id": UNOWNED}]})
+                stored["items"][0].update(local_path=location, cache_size_bytes=999)
+                storage.persist_document(self.destination, stored)
+                with forbid_path_probes((location,)):
+                    self.import_launcher()
+                items = {item["listing_id"]: item for item in self.load()["items"]}
+                for uid in (FIRST, UNOWNED):
+                    self.assertEqual((items[uid]["local_path"], items[uid]["cache_size_bytes"]), ("", 0))
+
+    @unittest.skipUnless(os.name == "nt", "Windows mapped drive policy")
+    def test_installation_exists_rejects_mapped_drive_without_filesystem_probe(self):
+        location = r"Z:\Asset"
+        for target in (r"\Device\Mup\offline.invalid\share", r"\??\C:\Substituted"):
+            with self.subTest(target=target):
+                def mapping(drive, buffer, capacity):
+                    self.assertEqual(drive, "Z:")
+                    buffer.value = target
+                    return len(target) + 1
+                with patch.object(catalog, "_query_dos_device", side_effect=mapping), forbid_path_probes((location,)):
+                    self.assertFalse(catalog.installation_exists(location))
+
+    def test_import_keeps_installation_below_relocated_vaultcache(self):
+        target = self.root / "Relocated VaultCache"
+        folder = target / "PackA"
+        folder.mkdir(parents=True)
+        link = self.root / "VaultCache"
+        fixture_junction(self, target, link)
+        saved = link / folder.name
+        with contextlib.closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("UPDATE download_meta SET path=? WHERE listing_uid=?", (str(saved), FIRST))
+        self.assertTrue(catalog.installation_exists(str(saved)))
+        self.import_launcher()
+        item = next(row for row in self.load()["items"] if row["listing_id"] == FIRST)
+        self.assertEqual((item["local_path"], item["cache_size_bytes"]), (str(saved), 300))
+
+    @unittest.skipUnless(os.name == "nt", "Windows volume-mapping policy")
+    def test_junction_volume_guid_is_accepted_only_from_link_metadata(self):
+        volume = r"\\?\Volume{11111111-2222-3333-4444-555555555555}\Pack"
+        with patch.object(catalog, "_query_dos_device") as query:
+            self.assertIsNone(catalog.local_installation_path(volume))
+            query.assert_not_called()
+
+        def mapping(device, buffer, capacity):
+            self.assertEqual(device, "Volume{11111111-2222-3333-4444-555555555555}")
+            buffer.value = r"\Device\HarddiskVolume2"
+            return len(buffer.value) + 1
+
+        with patch.object(catalog, "_query_dos_device", side_effect=mapping):
+            local = catalog.local_installation_path(volume, junction_target=True)
+        self.assertEqual(local, Path(volume))
+        self.assertNotIn(Path("\\\\?\\"), list(catalog.path_components(local)))
+
+    def test_thumbnail_filter_covers_launcher_cache_and_automatic_enrichment(self):
+        with contextlib.closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("UPDATE local_listing SET thumbnail=?", (BAD_THUMBNAIL,))
+        row = cache_row(FIRST, "Fixture", ["type/asset"])
+        row["keyImages"] = [{"type": "Thumbnail", "url": BAD_THUMBNAIL}]
+        self.write_cache([row])
+        self.import_launcher()
+        self.assertTrue(all(not item["thumbnail_url"] for item in self.load()["items"]))
+        with patch.object(catalog, "fetch_listing", return_value={"thumbnail_url": BAD_THUMBNAIL}):
+            result = catalog.enrich_catalog(self.destination, listing_id=FIRST)
+        self.assertEqual(result["succeeded"], 1)
+        self.assertTrue(all(not item["thumbnail_url"] for item in self.load()["items"]))
+
+    def test_atomic_save_keeps_original_and_cleans_staging_after_fsync_or_replace_errors(self):
+        storage.persist_document(self.destination, storage.blank_catalog())
+        original = self.destination.read_bytes()
+        replacement = dict(storage.blank_catalog(), collections=["QA"])
+        for target in ("fab_library_viewer.storage.os.fsync", "pathlib.Path.replace"):
+            with self.subTest(target=target), patch(target, side_effect=OSError("fixture write failure")):
+                with self.assertRaisesRegex(OSError, "fixture write failure"):
+                    storage.persist_document(self.destination, replacement)
+                self.assertEqual(self.destination.read_bytes(), original)
+                self.assertEqual(list(self.root.glob(f".{self.destination.name}.*.tmp")), [])
+        storage.persist_document(self.destination, replacement)
+        self.assertEqual(self.load(), replacement)
+
+    def test_terminal_error_masks_native_quoted_and_forward_slash_home_paths(self):
+        home = self.root / "Private Name"
+        missing = home / "catalog.json"
+        with patch.object(Path, "home", return_value=home):
+            for detail in (str(missing), repr(str(missing)), missing.as_posix()):
+                with self.subTest(detail=detail):
+                    message = cli.terminal_message(OSError(detail))
+                    self.assertNotIn("Private Name", message)
+                    self.assertIn("%USERPROFILE%" if sys.platform == "win32" else "~", message)
+                    self.assertIn("catalog.json", message)
+            self.assertEqual(cli.mask_home_path(str(home) + "-other"), str(home) + "-other")
+
     def write_cache(self, rows):
         self.cache.write_bytes(base64.b64encode(json.dumps(rows).encode("utf-8")))
 
@@ -219,7 +358,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(first["engine_versions"], ["4.27", "5.4", "5.5"])
         self.assertEqual(first["asset_formats"], ["fbx", "unreal-engine"])
         self.assertEqual(first["target_platforms"], ["Linux", "Mac", "Windows"])
-        self.assertEqual(first["thumbnail_url"], "https://example.invalid/thumb.png")
+        self.assertEqual(first["thumbnail_url"], "https://cdn1.epicgames.com/thumb.png")
         serialized = json.dumps(items)
         self.assertNotIn("synthetic-internal-id", serialized)
         self.assertNotIn("synthetic-private-entitlement", serialized)
@@ -233,18 +372,18 @@ class CatalogTests(unittest.TestCase):
         legacy = cache_row("", "Matching", ["assets/props"], "ue")
         wrong_seller = cache_row("", "Matching", ["assets/props"], "ue")
         wrong_seller["developer"] = "Different Seller"
-        wrong_seller["keyImages"] = [{"type": "Thumbnail", "url": "https://example.invalid/wrong.png"}]
+        wrong_seller["keyImages"] = [{"type": "Thumbnail", "url": "https://cdn1.epicgames.com/wrong.png"}]
         ambiguous = [cache_row("", "Ambiguous", ["assets/props"], "ue") for _ in range(2)]
-        ambiguous[1]["keyImages"] = [{"type": "Thumbnail", "url": "https://example.invalid/other.png"}]
+        ambiguous[1]["keyImages"] = [{"type": "Thumbnail", "url": "https://cdn1.epicgames.com/other.png"}]
         legacy_direct = cache_row("", "Direct", ["assets/props"], "ue")
-        legacy_direct["keyImages"] = [{"type": "Thumbnail", "url": "https://example.invalid/legacy.png"}]
+        legacy_direct["keyImages"] = [{"type": "Thumbnail", "url": "https://cdn1.epicgames.com/legacy.png"}]
         self.write_cache([legacy, wrong_seller, *ambiguous, legacy_direct, first, second, direct])
         items, _ = catalog.read_catalog_cache(self.cache)
         by_id = {item["listing_id"]: item for item in items}
         self.assertEqual(len(items), 3)
-        self.assertEqual(by_id[FIRST]["thumbnail_url"], "https://example.invalid/thumb.png")
+        self.assertEqual(by_id[FIRST]["thumbnail_url"], "https://cdn1.epicgames.com/thumb.png")
         self.assertEqual(by_id[SECOND]["thumbnail_url"], "")
-        self.assertEqual(by_id[OTHER_USER]["thumbnail_url"], "https://example.invalid/thumb.png")
+        self.assertEqual(by_id[OTHER_USER]["thumbnail_url"], "https://cdn1.epicgames.com/thumb.png")
 
     def test_legacy_category_fallback_requires_one_matching_record(self):
         product = cache_row(FIRST, "Synthetic Forest", ["type/asset"])
@@ -479,7 +618,7 @@ class CatalogTests(unittest.TestCase):
         first = self.load()["items"][0]
         self.assertEqual(first["title"], "Synthetic Forest")
         self.assertEqual(first["publisher"], "Duplicate Studio")
-        self.assertEqual(first["thumbnail_url"], "https://example.invalid/thumb.png")
+        self.assertEqual(first["thumbnail_url"], "https://cdn1.epicgames.com/thumb.png")
         self.assertEqual(first["cache_size_bytes"], 300)
         self.assertIn("0개 추가, 2개 갱신", self.import_launcher()[0])
 
@@ -627,8 +766,8 @@ class CatalogTests(unittest.TestCase):
                 for uid, title in zip((FIRST, SECOND), titles)
             ],
         }))
-        cli = [sys.executable, "-B", "-X", "utf8=0", "-m", "fab_library_viewer", "--catalog"]
-        search = [*cli, str(self.destination), "search", "--collection", "Encoding QA", "--limit", "100"]
+        command = [sys.executable, "-B", "-X", "utf8=0", "-m", "fab_library_viewer", "--catalog"]
+        search = [*command, str(self.destination), "search", "--collection", "Encoding QA", "--limit", "100"]
         missing = self.root / "없는 Café 🐟.json"
         for encoding in ("cp949", "cp1252"):
             with self.subTest(encoding=encoding):
@@ -641,9 +780,9 @@ class CatalogTests(unittest.TestCase):
                 results = json.loads(structured.stdout.decode("utf-8"))
                 self.assertEqual([item["title"] for item in results], titles)
                 self.assertEqual(structured.stderr, b"")
-                error = subprocess.run([*cli, str(missing), "search"], env=env, capture_output=True, timeout=10)
+                error = subprocess.run([*command, str(missing), "search"], env=env, capture_output=True, timeout=10)
                 self.assertEqual(error.returncode, 1)
-                self.assertIn(str(missing), error.stderr.decode("utf-8"))
+                self.assertIn(cli.mask_home_path(str(missing)), error.stderr.decode("utf-8"))
 
     def test_collection_schema_accepts_old_catalogs_and_rejects_dangling_memberships(self):
         self.import_launcher()
@@ -708,7 +847,7 @@ class CatalogTests(unittest.TestCase):
         metadata = {
             "publisher": "Public Studio", "category": "Environment", "tags": ["Fantasy", "Rigged"],
             "engine_versions": ["5.8"], "asset_formats": ["unreal-engine"],
-            "thumbnail_url": "https://example.invalid/public.png", "style_tags": ["Fantasy"],
+            "thumbnail_url": "https://cdn1.epicgames.com/public.png", "style_tags": ["Fantasy"],
             "feature_tags": ["Rigged"], "listing_type": "3d-model",
             "distribution_method": "asset_pack", "target_platforms": ["Windows", "Mac"],
             "user_tags": ["Overwrite"], "collections": ["Overwrite"], "local_path": "C:/Overwrite", "cache_size_bytes": 1,
@@ -1060,12 +1199,11 @@ class ViewerServerTests(unittest.TestCase):
 
     def test_uninstall_refuses_target_junction_and_removes_nested_junction_only(self):
         directory, _ = self.uninstall_fixture()
-        import _winapi
 
         outside = self.root / "Outside"
         self.write_cache_folder(outside)
         target_link = directory.with_name("Target junction")
-        _winapi.CreateJunction(str(outside), str(target_link))
+        fixture_junction(self, outside, target_link)
         self.set_installation(target_link)
         status, result = self.uninstall(target_link)
         self.assertEqual((status, result["code"]), (409, "unsafe_path"))
@@ -1073,18 +1211,65 @@ class ViewerServerTests(unittest.TestCase):
         linked_data = directory.with_name("Linked data")
         linked_data.mkdir()
         (linked_data / "manifest").write_bytes(b"manifest")
-        _winapi.CreateJunction(str(outside), str(linked_data / "data"))
+        fixture_junction(self, outside, linked_data / "data")
         self.set_installation(linked_data)
         status, result = self.uninstall(linked_data)
         self.assertEqual((status, result["code"]), (409, "unsafe_path"))
         self.assertTrue((linked_data / "manifest").is_file())
-        _winapi.CreateJunction(str(outside), str(directory / "data" / "Nested junction"))
+        fixture_junction(self, outside, directory / "data" / "Nested junction")
         self.set_installation(directory)
         status, result = self.uninstall(directory)
         self.assertEqual(status, 200, result)
         self.assertEqual(result["freed_bytes"], 21)
         self.assertFalse(directory.exists())
         self.assertEqual((outside / "data" / "payload").read_bytes(), b"asset payload")
+
+    def test_open_and_remove_installation_below_relocated_vaultcache(self):
+        root = self.launcher_db.parent.parent
+        target = self.root / "Relocated VaultCache"
+        target.mkdir()
+        fixture_junction(self, target, root)
+        installed = target / "Pack"
+        self.write_cache_folder(installed)
+        outside = self.root / "Outside relocated cache"
+        self.write_cache_folder(outside)
+        fixture_junction(self, outside, installed / "data" / "Nested junction")
+        fixture_junction(self, outside, target / "Target junction")
+        saved = root / "Target junction"
+        self.set_installation(saved)
+        status, result = self.uninstall(saved)
+        self.assertEqual((status, result["code"]), (409, "unsafe_path"))
+
+        saved = root / installed.name
+        self.set_installation(saved)
+        with patch.object(os, "startfile") as start:
+            status, payload, _ = self.post("/api/open-folder", {"listing_id": FIRST})
+        self.assertEqual((status, payload), (200, {"ok": True}))
+        start.assert_called_once_with(str(installed), "explore")
+        status, result = self.uninstall(saved)
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["freed_bytes"], 21)
+        self.assertFalse(installed.exists())
+        self.assertTrue(root.is_dir())
+        self.assertEqual((outside / "data" / "payload").read_bytes(), b"asset payload")
+
+    def test_network_junction_target_is_rejected_before_any_descendant_probe(self):
+        root = self.launcher_db.parent.parent
+        target = self.root / "Local fixture target"
+        (target / "Pack").mkdir(parents=True)
+        fixture_junction(self, target, root)
+        saved = root / "Pack"
+        self.set_installation(saved)
+        for link_value in (r"\\?\UNC\offline.invalid\share\VaultCache", r"\\offline.invalid\share\VaultCache"):
+            with self.subTest(target=link_value), patch.object(os, "readlink", return_value=link_value), \
+                    forbid_path_probes((saved, Path(link_value), Path(link_value) / "Pack"), include_parents=False), \
+                    patch.object(os, "startfile") as start:
+                self.assertFalse(catalog.installation_exists(str(saved)))
+                status, opened, _ = self.post("/api/open-folder", {"listing_id": FIRST})
+                self.assertEqual((status, opened["code"]), (409, "missing_folder"))
+                status, removed = self.uninstall(saved)
+                self.assertEqual((status, removed["code"]), (409, "unsafe_path"))
+                start.assert_not_called()
 
     def test_uninstall_refuses_a_shared_installation_directory(self):
         directory, _ = self.uninstall_fixture()
@@ -1210,7 +1395,100 @@ class ViewerServerTests(unittest.TestCase):
         self.assertEqual(set(payload["items"][0]), set(storage.ITEM_FIELDS))
         self.assertEqual(headers["Cache-Control"], "no-store")
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+        self.assertEqual(headers["Cross-Origin-Resource-Policy"], "same-origin")
+        self.assertIn("script-src 'none'", headers["Content-Security-Policy"])
         self.assertNotIn("Access-Control-Allow-Origin", headers)
+
+    def test_html_policy_authorizes_exact_inline_blocks_only(self):
+        script, style = b"\nvoid 0\n", b"\nbody {color: red}\n"
+        body = b"<script>" + script.replace(b"\n", b"\r\n") + b"</script><style>" + style + b"</style>"
+        self.index.write_bytes(body)
+        status, response, headers = self.request("GET", "/")
+        self.assertEqual((status, response), (200, body))
+        self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        policy = headers["Content-Security-Policy"].split("; ")
+        for directive, data in (("script-src", script), ("style-src", style)):
+            sha = base64.b64encode(hashlib.sha256(data).digest()).decode("ascii")
+            self.assertIn(f"{directive} 'sha256-{sha}'", policy)
+        self.assertIn("img-src https://media.fab.com https://cdn1.epicgames.com", policy)
+        self.assertIn("connect-src 'self'", policy)
+        self.assertIn("style-src-attr 'unsafe-inline'", policy)
+        for directive in ("script-src-attr", "object-src", "base-uri", "frame-ancestors", "form-action"):
+            self.assertIn(f"{directive} 'none'", policy)
+
+    def test_get_rejects_foreign_origin_or_cross_site_but_allows_navigation(self):
+        for route in ("/", "/api/catalog"):
+            for headers, expected in (
+                ({}, 200), ({"Sec-Fetch-Site": "none"}, 200),
+                ({"Origin": self.origin, "Sec-Fetch-Site": "same-origin"}, 200),
+                ({"Origin": "https://example.invalid"}, 403), ({"Origin": "null"}, 403),
+                ({"Sec-Fetch-Site": "cross-site"}, 403),
+                ({"Origin": self.origin, "Sec-Fetch-Site": "cross-site"}, 403),
+                ({"Origin": self.origin.replace("127.0.0.1", "localhost")}, 403),
+            ):
+                with self.subTest(route=route, headers=headers):
+                    self.assertEqual(self.request("GET", route, headers=headers)[0], expected)
+
+    def test_catalog_response_drops_invalid_thumbnails_from_raw_saved_document(self):
+        data = storage.read_document(self.destination)
+        data["items"][0]["thumbnail_url"] = BAD_THUMBNAIL
+        self.destination.write_text(json.dumps(data), encoding="utf-8")
+        status, payload, _ = self.request("GET", "/api/catalog")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["items"][0]["thumbnail_url"], "")
+        self.assertEqual(storage.read_document(self.destination)["items"][0]["thumbnail_url"], BAD_THUMBNAIL)
+        storage.persist_document(self.destination, data)
+        self.assertEqual(storage.read_document(self.destination)["items"][0]["thumbnail_url"], "")
+
+    def test_http_errors_do_not_expose_catalog_paths_or_nested_failure_paths(self):
+        original = self.destination.read_bytes()
+        private_path = str(self.root / "local-private-data.txt")
+        self.destination.write_text("not JSON", encoding="utf-8")
+        status, payload, _ = self.request("GET", "/api/catalog")
+        self.assertEqual(status, 500)
+        self.assertNotIn(str(self.destination), payload["error"])
+        self.destination.write_bytes(original)
+        with patch.object(catalog, "uninstall_catalog_item", return_value=(
+            500, {"error": f"Cannot remove {private_path}", "code": "delete_failed", "partial": True}
+        )):
+            status, result, _ = self.post("/api/uninstall", {"listing_id": FIRST})
+        self.assertEqual((status, result["code"], result["partial"]), (500, "delete_failed", True))
+        self.assertNotIn(private_path, result["error"])
+        failures = {"succeeded": 0, "failed": 1, "errors": [{"listing_id": FIRST, "reason": f"Network error: {private_path}"}],
+                    "stopped": f"Two consecutive failures with the same cause: Network error: {private_path}", "remaining": 1}
+        with patch.object(catalog, "import_launcher", return_value={}), patch.object(catalog, "enrich_catalog", return_value=failures):
+            status, result, _ = self.post("/api/sync", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["enriched"]["errors"][0]["reason"], "Network error")
+        self.assertEqual(result["enriched"]["stopped"], "Two consecutive failures with the same cause: Network error")
+
+    @unittest.skipUnless(os.name == "nt", "Windows local-drive policy")
+    def test_open_and_removal_reject_nonlocal_saved_paths_before_any_probe(self):
+        for location in NONLOCAL_PATHS:
+            with self.subTest(location=location):
+                data = storage.read_document(self.destination)
+                data["items"][0].update(local_path=location, cache_size_bytes=77)
+                storage.persist_document(self.destination, data)
+                with forbid_path_probes((location,)), patch.object(os, "startfile") as start:
+                    status, opened, _ = self.post("/api/open-folder", {"listing_id": FIRST})
+                    self.assertEqual((status, opened["code"]), (409, "missing_folder"))
+                    status, removed, _ = self.post("/api/uninstall", {"listing_id": FIRST, "confirm_path": location})
+                    self.assertEqual((status, removed["code"]), (409, "unsafe_path"))
+                    start.assert_not_called()
+
+    def test_removal_does_not_probe_an_unrelated_nonlocal_installation(self):
+        directory, _ = self.uninstall_fixture()
+        data = storage.read_document(self.destination)
+        invalid = NONLOCAL_PATHS[0]
+        data["items"].append({"title": "Unrelated", "listing_id": SECOND, "ownership_status": "confirmed",
+                              "local_path": invalid, "cache_size_bytes": 100})
+        storage.persist_document(self.destination, data)
+        with forbid_path_probes((invalid,)):
+            status, result = self.uninstall(directory)
+        self.assertEqual(status, 200, result)
+        self.assertFalse(directory.exists())
 
     def test_collection_actions_preserve_order_and_update_all_memberships(self):
         saved = storage.read_document(self.destination)
@@ -1591,12 +1869,15 @@ class ViewerServerTests(unittest.TestCase):
         status, error, _ = self.request("POST", "/api/enrich-manual", b"", {
             "Content-Type": "application/json", "Content-Length": str(catalog.MAX_MANUAL_REQUEST_BYTES + 1)})
         self.assertEqual((status, error["code"]), (400, "too_large"))
-        for url in ("javascript:alert(1)", "data:text/html,x", "http://media.fab.com/x", "https://media.fab.com.evil.example/x",
-                    "https://evil.example@media.fab.com/x", "https://localhost/x", "https://media.fab.com:444/x"):
-            with self.subTest(url=url):
+        for url in ("javascript:alert(1)", "data:text/html,x", "http://media.fab.com/x", BAD_THUMBNAIL,
+                    "https://evil.example@media.fab.com/x", "https://localhost/x", "https://media.fab.com:444/x",
+                    "https://media.fab.com\\@example.invalid/x"):
+            with self.subTest(url=url), patch.object(catalog, "get_tag_groups", return_value={}):
                 source = dict(listing, thumbnails=[{"mediaUrl": url}])
-                status, error, _ = self.post("/api/enrich-manual", {"listing_id": FIRST, "listing_json": json.dumps(source)})
-                self.assertEqual((status, error["code"]), (400, "unexpected_shape"))
+                status, result, _ = self.post("/api/enrich-manual", {"listing_id": FIRST, "listing_json": json.dumps(source)})
+                self.assertEqual(status, 200)
+                self.assertEqual(result["item"]["thumbnail_url"], "")
+                self.assertEqual(storage.read_document(self.destination)["items"][0]["thumbnail_url"], "")
         source = dict(listing, listing_url="javascript:alert(1)", thumbnail_url="https://evil.example/x")
         with patch("fab_library_viewer.operations.get_tag_groups", return_value={}):
             status, result, _ = self.post("/api/enrich-manual", {"listing_id": FIRST, "listing_json": json.dumps(source)})
@@ -1965,23 +2246,63 @@ class FabListingTests(unittest.TestCase):
         ):
             with self.subTest(url=url, blocked=blocked):
                 error = urllib.error.HTTPError(url, 404, "Not Found", headers, io.BytesIO(body))
-                with patch("fab_library_viewer.fab_listing.urllib.request.urlopen", side_effect=error), patch("fab_library_viewer.fab_listing.time.sleep"):
+                with patch("fab_library_viewer.fab_listing._opener.open", side_effect=error), patch("fab_library_viewer.fab_listing.time.sleep"):
                     with self.assertRaises(fab_listing.FabListingError) as raised:
                         fab_listing._get_json(url)
                 self.assertEqual(raised.exception.rejection, rejection)
                 self.assertEqual(raised.exception.blocked, blocked)
                 self.assertFalse(raised.exception.retryable)
 
+    def test_fab_response_discards_invalid_public_thumbnail_urls(self):
+        for url, expected in (
+            (BAD_THUMBNAIL, ""), ("http://cdn1.epicgames.com/x.png", ""),
+            ("https://cdn1.epicgames.com/x.png", "https://cdn1.epicgames.com/x.png"),
+            ("https://media.fab.com:443/x.png", "https://media.fab.com:443/x.png"),
+        ):
+            with self.subTest(url=url):
+                listing = dict(self.listing, thumbnails=[{"mediaUrl": url}])
+                self.assertEqual(fab_listing.build_listing_metadata(listing, self.formats)["thumbnail_url"], expected)
+
+    def test_fab_opener_never_dispatches_a_redirect(self):
+        from urllib import request, response
+
+        class SyntheticTransport(request.BaseHandler):
+            handler_order = 100
+
+            def __init__(self, location, code):
+                self.location, self.code, self.calls = location, code, []
+
+            def https_open(self, req):
+                self.calls.append(req.full_url)
+                headers = Message()
+                headers["Location"] = self.location
+                result = response.addinfourl(io.BytesIO(b""), headers, req.full_url, self.code)
+                result.msg = "Moved"
+                return result
+
+            http_open = https_open
+
+        endpoint = fab_listing.API + FIRST
+        for destination in ("https://www.fab.com/fixture", "https://example.invalid/fixture", "http://www.fab.com/fixture"):
+            for code in (301, 302, 303, 307, 308):
+                with self.subTest(destination=destination, code=code):
+                    transport = SyntheticTransport(destination, code)
+                    opener = request.build_opener(fab_listing.NoRedirects(), request.ProxyHandler({}), transport)
+                    with patch.object(fab_listing, "_opener", opener), patch.object(fab_listing.time, "sleep"):
+                        with self.assertRaisesRegex(fab_listing.FabListingError, f"HTTP {code}"):
+                            fab_listing._get_json(endpoint)
+                    self.assertEqual(transport.calls, [endpoint])
+
     def test_only_network_and_temporary_http_errors_are_retryable(self):
         url = fab_listing.API + FIRST
         for status in (400, 408, 410, 500, 503):
             with self.subTest(status=status):
                 error = urllib.error.HTTPError(url, status, "Synthetic error", {}, None)
-                with patch("fab_library_viewer.fab_listing.urllib.request.urlopen", side_effect=error), patch("fab_library_viewer.fab_listing.time.sleep"):
+                with patch("fab_library_viewer.fab_listing._opener.open", side_effect=error), patch("fab_library_viewer.fab_listing.time.sleep"):
                     with self.assertRaises(fab_listing.FabListingError) as raised:
                         fab_listing._get_json(url)
                 self.assertEqual(raised.exception.retryable, status == 408 or 500 <= status < 600)
-        with patch("fab_library_viewer.fab_listing.urllib.request.urlopen", side_effect=urllib.error.URLError("timed out")), patch("fab_library_viewer.fab_listing.time.sleep"):
+        with patch("fab_library_viewer.fab_listing._opener.open", side_effect=urllib.error.URLError("timed out")), patch("fab_library_viewer.fab_listing.time.sleep"):
             with self.assertRaises(fab_listing.FabListingError) as raised:
                 fab_listing._get_json(url)
         self.assertTrue(raised.exception.retryable)
@@ -1992,7 +2313,7 @@ class FabListingTests(unittest.TestCase):
         url = fab_listing.API + FIRST
         error = urllib.error.HTTPError(url, 403, "Forbidden", {"Content-Type": "application/json; charset=utf-8"},
                                        io.BytesIO(json.dumps({"detail": detail}).encode("utf-8")))
-        with patch("fab_library_viewer.fab_listing.urllib.request.urlopen", side_effect=error), patch("fab_library_viewer.fab_listing.time.sleep"):
+        with patch("fab_library_viewer.fab_listing._opener.open", side_effect=error), patch("fab_library_viewer.fab_listing.time.sleep"):
             with self.assertRaises(fab_listing.FabListingError) as raised:
                 fab_listing.fetch_listing(FIRST)
         self.assertFalse(raised.exception.blocked)
@@ -2012,7 +2333,7 @@ class FabListingTests(unittest.TestCase):
             with self.subTest(url=url, body=body, headers=extra_headers):
                 error = urllib.error.HTTPError(url, 403, "Forbidden", {"Content-Type": "application/json", **extra_headers},
                                                io.BytesIO(body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")))
-                with patch("fab_library_viewer.fab_listing.urllib.request.urlopen", side_effect=error), patch("fab_library_viewer.fab_listing.time.sleep"):
+                with patch("fab_library_viewer.fab_listing._opener.open", side_effect=error), patch("fab_library_viewer.fab_listing.time.sleep"):
                     with self.assertRaises(fab_listing.FabListingError) as raised:
                         fab_listing._get_json(url)
                 self.assertTrue(raised.exception.blocked)
@@ -2022,7 +2343,7 @@ class FabListingTests(unittest.TestCase):
         for status in (401, 403, 429):
             with self.subTest(status=status):
                 error = urllib.error.HTTPError("https://example.invalid/", status, "Blocked", {}, None)
-                with patch("fab_library_viewer.fab_listing.urllib.request.urlopen", side_effect=error), patch("fab_library_viewer.fab_listing.time.sleep"):
+                with patch("fab_library_viewer.fab_listing._opener.open", side_effect=error), patch("fab_library_viewer.fab_listing.time.sleep"):
                     with self.assertRaises(fab_listing.FabListingError) as raised:
                         fab_listing._get_json("https://example.invalid/")
                 self.assertTrue(raised.exception.blocked)
@@ -2031,7 +2352,7 @@ class FabListingTests(unittest.TestCase):
         url = fab_listing.API + FIRST
         error = urllib.error.HTTPError(url, 429, "Too Many Requests", {"Content-Type": "application/json"},
                                        io.BytesIO(b'{"detail":"Mature content hidden for user"}'))
-        with patch("fab_library_viewer.fab_listing.urllib.request.urlopen", side_effect=error), patch("fab_library_viewer.fab_listing.time.sleep"):
+        with patch("fab_library_viewer.fab_listing._opener.open", side_effect=error), patch("fab_library_viewer.fab_listing.time.sleep"):
             with self.assertRaises(fab_listing.FabListingError) as raised:
                 fab_listing._get_json(url)
         self.assertTrue(raised.exception.blocked)
@@ -2042,7 +2363,7 @@ class FabListingTests(unittest.TestCase):
                 response.__enter__.return_value = response
                 response.read.return_value = body
                 response.headers = {}
-                with patch("fab_library_viewer.fab_listing.urllib.request.urlopen", return_value=response), patch("fab_library_viewer.fab_listing.time.sleep"):
+                with patch("fab_library_viewer.fab_listing._opener.open", return_value=response), patch("fab_library_viewer.fab_listing.time.sleep"):
                     with self.assertRaises(fab_listing.FabListingError) as raised:
                         fab_listing._get_json("https://example.invalid/")
                 self.assertTrue(raised.exception.blocked)

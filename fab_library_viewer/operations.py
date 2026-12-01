@@ -14,12 +14,12 @@ import sys
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from ctypes import wintypes
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Optional
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from .fab_listing import FabListingError, build_listing_metadata, fetch_listing, get_tag_groups
+from .fab_listing import FabListingError, build_listing_metadata, fetch_listing, get_tag_groups, safe_thumbnail_url
 from .storage import (
     CatalogError, CatalogInputError, ListingNotFoundError, MAX_COLLECTION_NAME_LENGTH,
     MAX_COLLECTIONS, asset_key, blank_catalog, clean_collection_name, collection_names,
@@ -51,6 +51,10 @@ class UnsafeCachePath(CatalogError):
     """Raised when a cache directory cannot be verified for removal."""
 
 
+class LauncherSourcesMissing(CatalogError):
+    public_message = "Launcher database not found and catalog cache not found. At least one source is required."
+
+
 class ManualEnrichmentError(CatalogInputError):
     def __init__(self, message: str, code: str):
         super().__init__(message)
@@ -64,8 +68,90 @@ class CollectionError(CatalogError):
         self.status = status
 
 
+def local_installation_path(location: Optional[str], *, junction_target: bool = False) -> Optional[Path]:
+    # Validate the spelling before any filesystem access, including lstat.
+    if not isinstance(location, str) or not location or any(ord(c) < 32 for c in location):
+        return None
+    if os.name != "nt":
+        path = Path(location)
+        return path if path.is_absolute() and not location.startswith("//") and ".." not in path.parts else None
+    location = location.replace("/", "\\")
+    extended = ""
+    if junction_target and location.startswith(("\\\\?\\", "\\??\\")):
+        location = location[4:]
+        if location.casefold().startswith("volume{"):
+            extended = "\\\\?\\"
+    volume = r"Volume\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}" if extended else r"[a-z]:"
+    root = re.match(f"^({volume})\\\\", location, re.IGNORECASE)
+    if root is None:
+        return None
+    segments = filter(None, location[root.end():].split("\\"))
+    if any(segment.endswith((" ", ".")) or re.search(r'[:*?"<>|]', segment)
+           or PureWindowsPath(segment).is_reserved() for segment in segments):
+        return None
+    # Inspect the DOS-device mapping without opening the drive root.
+    target = ctypes.create_unicode_buffer(1024)
+    if not _query_dos_device(root[1], target, len(target)):
+        return None
+    if not re.fullmatch(r"\\Device\\(?:HarddiskVolume|CdRom|Floppy)\d+", target.value, re.IGNORECASE):
+        return None
+    return Path(extended + location)
+
+
+def path_components(directory: Path):
+    # Older pathlib versions treat the bare extended-path prefix as a Volume GUID parent.
+    return (part for part in (*reversed(directory.parents), directory) if str(part) != "\\\\?\\")
+
+
+def local_directory_stats(directory: Path):
+    # An ancestor junction can turn a drive-letter path into a remote lookup.
+    for part in path_components(directory):
+        info = part.lstat()
+        if is_cache_link(info):
+            raise UnsafeCachePath("The installation folder or a parent is a link or junction.")
+        if not stat.S_ISDIR(info.st_mode):
+            raise NotADirectoryError(str(part))
+        yield info
+
+
+def resolve_local_directory(directory: Path, *, allow_leaf_junction=True, missing_ok=False):
+    visited = set()
+    while True:
+        for part in path_components(directory):
+            try:
+                info = part.lstat()
+            except FileNotFoundError:
+                if missing_ok:
+                    return directory, None
+                raise
+            if is_cache_link(info):
+                if (os.name != "nt" or getattr(info, "st_reparse_tag", None) != stat.IO_REPARSE_TAG_MOUNT_POINT
+                        or (part == directory and not allow_leaf_junction)):
+                    raise UnsafeCachePath("The installation path contains a disallowed link.")
+                if part in visited or len(visited) >= 32:
+                    raise UnsafeCachePath("The installation path contains too many junctions or a loop.")
+                visited.add(part)
+                # readlink reads the junction's substitute name without opening its target.
+                target = local_installation_path(os.readlink(part), junction_target=True)
+                if target is None:
+                    raise UnsafeCachePath("The junction target is not a verified local volume.")
+                directory = target / directory.relative_to(part)
+                break
+            if not stat.S_ISDIR(info.st_mode):
+                raise NotADirectoryError(str(part))
+        else:
+            return directory, info
+
+
 def installation_exists(location: Optional[str]) -> bool:
-    return bool(location) and Path(location).is_absolute() and Path(location).is_dir()
+    directory = local_installation_path(location)
+    if directory is None:
+        return False
+    try:
+        resolve_local_directory(directory)
+    except (OSError, UnsafeCachePath):
+        return False
+    return True
 
 
 def read_launcher_items(path: Path) -> list[dict[str, Any]]:
@@ -99,7 +185,7 @@ def read_launcher_items(path: Path) -> list[dict[str, Any]]:
                     "title": row["title"],
                     "publisher": row["user_seller_name"],
                     "category": row["category_name"],
-                    "thumbnail_url": row["thumbnail"],
+                    "thumbnail_url": safe_thumbnail_url(row["thumbnail"]),
                     "tags": [],
                     "engine_versions": [],
                     "asset_formats": [entry["format"] for entry in metadata if entry["format"]],
@@ -120,7 +206,7 @@ def read_launcher_items(path: Path) -> list[dict[str, Any]]:
 
 def cache_thumbnail(row: dict[str, Any]) -> str:
     images = sorted(row.get("keyImages") or [], key=lambda image: str(image.get("type", "")).casefold() != "thumbnail")
-    return next((image["url"] for image in images if image.get("url")), "")
+    return next(filter(None, (safe_thumbnail_url(image.get("url")) for image in images)), "")
 
 
 def read_catalog_cache(path: Path) -> tuple[list[dict[str, Any]], int]:
@@ -186,7 +272,7 @@ def import_launcher(catalog_path: Path, launcher_db: Path, catalog_cache: Path =
     if catalog_path.resolve() in (launcher_db.resolve(), catalog_cache.resolve()):
         raise CatalogError("The catalog destination must differ from the launcher database and catalog cache.")
     if not launcher_db.is_file() and not catalog_cache.is_file():
-        raise CatalogError(f"Launcher database not found: {launcher_db}; catalog cache not found: {catalog_cache}. At least one source is required.")
+        raise LauncherSourcesMissing(f"Launcher database not found: {launcher_db}; catalog cache not found: {catalog_cache}. At least one source is required.")
     cache_items, legacy_only = read_catalog_cache(catalog_cache) if catalog_cache.is_file() else ([], 0)
     downloaded = read_launcher_items(launcher_db) if launcher_db.is_file() else []
     launcher_ids = {item["listing_id"] for item in downloaded}
@@ -432,9 +518,8 @@ def enrich_manual(catalog_path: Path, listing_id: str, listing_json: str,
                 entry.encode("utf-8")
         except UnicodeError as exc:
             raise ManualEnrichmentError("Invalid Unicode in product metadata.", "unexpected_shape") from exc
-    for field in ("listing_url", "thumbnail_url"):
-        if metadata[field]:
-            require_fab_url(metadata[field])
+    if metadata["listing_url"]:
+        require_fab_url(metadata["listing_url"])
     try:
         groups = get_tag_groups()
     except FabListingError:
@@ -589,11 +674,15 @@ def open_catalog_folder(catalog_path: Path, listing_id: str, *, file_lock: Any =
         return 501, {"error": "Opening folders is supported on Windows only.", "code": "unsupported"}
     if not local_path:
         return 409, {"error": "This product is not installed on this PC.", "code": "not_installed"}
-    directory = Path(local_path).absolute()
+    directory = local_installation_path(local_path)
+    if directory is None:
+        return 409, {"error": "The installation folder must be on a local drive.", "code": "missing_folder"}
     try:
-        if directory.is_dir():
-            os.startfile(str(directory), "explore")
-            return 200, {"ok": True}
+        directory, _ = resolve_local_directory(directory)
+        os.startfile(str(directory), "explore")
+        return 200, {"ok": True}
+    except UnsafeCachePath:
+        return 409, {"error": "The installation folder uses an unverified link.", "code": "missing_folder"}
     except (FileNotFoundError, NotADirectoryError):
         pass
     return 409, {"error": "The installation folder is missing.", "code": "missing_folder"}
@@ -601,6 +690,9 @@ def open_catalog_folder(catalog_path: Path, listing_id: str, *, file_lock: Any =
 
 if os.name == "nt":
     _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _query_dos_device = _kernel32.QueryDosDeviceW
+    _query_dos_device.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+    _query_dos_device.restype = wintypes.DWORD
     _create_file = _kernel32.CreateFileW
     _create_file.argtypes = (
         wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
@@ -769,27 +861,38 @@ def uninstall_catalog_item(catalog_path: Path, listing_id: str, confirm_path: st
     if os.name != "nt":
         return 409, {"error": "Cache removal is supported on Windows only.", "code": "unsafe_path"}
 
-    saved = Path(local_path)
+    saved = local_installation_path(local_path)
     try:
-        root = DEFAULT_LAUNCHER_DB.parent.parent.resolve()
-        if (not saved.is_absolute() or ".." in saved.parts or saved.parent.resolve() != root
-                or not saved.name or saved.name != saved.name.rstrip(" .") or ":" in saved.name):
+        root = local_installation_path(str(DEFAULT_LAUNCHER_DB.parent.parent))
+        if saved is None or root is None:
+            raise UnsafeCachePath("The installation folder must be on a verified local drive.")
+        resolved_root, _ = resolve_local_directory(root, missing_ok=True)
+        if saved.parent not in (root, resolved_root):
             raise UnsafeCachePath("The installation folder must be a direct child of VaultCache.")
-        directory = root / saved.name
-        try:
-            info = directory.lstat()
-        except FileNotFoundError:
-            info = None
-        if info is not None and (is_cache_link(info) or not stat.S_ISDIR(info.st_mode)):
-            raise UnsafeCachePath("The installation path must be a plain directory without links or junctions.")
-        directory = directory.resolve()
-        if directory.parent != root or directory.name.casefold() == "fablibrary":
+        if saved.name.casefold() == "fablibrary":
             raise UnsafeCachePath("The installation folder is outside the removable VaultCache folders.")
-        if catalog_path.resolve().is_relative_to(directory):
+        directory, info = resolve_local_directory(resolved_root / saved.name, allow_leaf_junction=False, missing_ok=True)
+        if directory.parent != resolved_root:
+            raise UnsafeCachePath("The VaultCache location changed during removal.")
+        catalog_location = catalog_path.resolve()
+        if (catalog_location.is_relative_to(directory)
+                or info is not None and any(os.path.samestat(info, part) for part in local_directory_stats(catalog_location.parent))):
             raise UnsafeCachePath("The installation folder contains the private catalog.")
         for other in payload["items"]:
-            other_path = other.get("local_path")
-            if other is not item and other_path and Path(other_path).resolve().is_relative_to(directory):
+            if other is item:
+                continue
+            other_path = local_installation_path(other.get("local_path"))
+            if other_path is None:
+                continue
+            shared = other_path.is_relative_to(directory)
+            if not shared and info is not None:
+                # Match the same directory even when the other record uses a DOS short name.
+                try:
+                    other_path, _ = resolve_local_directory(other_path)
+                    shared = any(os.path.samestat(info, part) for part in local_directory_stats(other_path))
+                except (FileNotFoundError, NotADirectoryError, UnsafeCachePath):
+                    pass
+            if shared:
                 raise UnsafeCachePath("Another product uses the same installation folder or a folder inside it.")
     except (OSError, ValueError, RuntimeError) as exc:
         return 409, {"error": str(exc), "code": "unsafe_path"}
@@ -798,7 +901,7 @@ def uninstall_catalog_item(catalog_path: Path, listing_id: str, confirm_path: st
     if info is not None:
         try:
             with ExitStack() as parents:
-                for parent in reversed(directory.parents):
+                for parent in path_components(directory.parent):
                     parents.enter_context(pin_cache_directory(parent, share_writes=True))
                 freed_bytes, remaining, failure, partial = clear_cache_directory(directory, info)
         except UnsafeCachePath as exc:
@@ -821,3 +924,5 @@ def uninstall_catalog_item(catalog_path: Path, listing_id: str, confirm_path: st
         return 500, {"error": failure, "code": "delete_failed", "partial": remaining is not None}
     item = project_catalog({"collections": latest.get("collections", []), "items": [updated]})["items"][0]
     return 200, {"item": item, "freed_bytes": freed_bytes}
+
+

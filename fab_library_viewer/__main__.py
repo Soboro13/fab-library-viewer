@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
 
 from . import operations as ops, server
@@ -15,8 +16,18 @@ def load_checked(path):
     return project_catalog(document)
 
 
+def mask_home_path(message):
+    home = Path.home()
+    if home.parent == home:
+        return message
+    separators = r"[\\/]+"
+    pattern = separators.join(re.escape(part) for part in home.as_posix().split("/"))
+    return re.sub(pattern + r"(?![\w.-])", "%USERPROFILE%" if sys.platform == "win32" else "~",
+                  message, flags=re.IGNORECASE if sys.platform == "win32" else 0)
+
+
 def terminal_message(error):
-    detail = str(error)
+    detail = mask_home_path(str(error))
     for marker, korean in (
         ("Launcher database not found:", "런처 DB 또는 캐시 파일을 찾을 수 없습니다."),
         ("Catalog not found:", "카탈로그 파일을 찾을 수 없습니다."),
@@ -83,9 +94,9 @@ def enrich(args, path):
     result = ops.enrich_catalog(path, listing_id=args.listing_id or "", all_items=args.all, limit=args.limit)
     print(f"{result['succeeded']}개 성공, {result['failed']}개 실패, {result['not_attempted']}개 미시도")
     for failure in result["errors"]:
-        print(f"보강 실패 {failure['listing_id']} ({failure['title']}) — {failure['reason']}", file=sys.stderr)
+        print(mask_home_path(f"보강 실패 {failure['listing_id']} ({failure['title']}) — {failure['reason']}"), file=sys.stderr)
     if result["stopped"]:
-        print(f"보강을 중단했습니다. 상세 원인: {result['stopped']}", file=sys.stderr)
+        print(mask_home_path(f"보강을 중단했습니다. 상세 원인: {result['stopped']}"), file=sys.stderr)
     print(f"보강 대기 {result['remaining']}개")
     return int(bool(result["failed"]))
 
@@ -130,7 +141,7 @@ def main(argv=None):
         if args.command == "path":
             print(location)
         elif args.command == "validate":
-            print(f"카탈로그 검증 완료 ({len(load_checked(location)['items'])}개) {location}")
+            print(mask_home_path(f"카탈로그 검증 완료 ({len(load_checked(location)['items'])}개) {location}"))
         elif args.command == "search":
             search(args, location)
         elif args.command == "enrich":

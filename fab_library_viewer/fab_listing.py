@@ -15,9 +15,11 @@ import urllib.error
 import urllib.request
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Union
+from urllib.parse import urlsplit
 
 
 API = "https://www.fab.com/i/listings/"
+THUMBNAIL_HOSTS = ("media.fab.com", "cdn1.epicgames.com")
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
@@ -31,6 +33,27 @@ ENGINE_RE = re.compile(r"^UE_(\d+)\.(\d+)")
 _last_request = 0.0
 _tag_group_lock = threading.Lock()
 _request_lock = threading.Lock()
+
+
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_opener = urllib.request.build_opener(NoRedirects())
+
+
+def safe_thumbnail_url(value):
+    if not isinstance(value, str) or any(c == "\\" or c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value):
+        return ""
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+    except ValueError:
+        return ""
+    if parts.scheme == "https" and host in THUMBNAIL_HOSTS and parts.netloc.casefold() in (host, f"{host}:443"):
+        return value
+    return ""
 
 
 class FabListingError(RuntimeError):
@@ -66,7 +89,7 @@ def _request_json(url: str) -> Any:
         url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}
     )
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
+        with _opener.open(request, timeout=20) as response:
             body = response.read()
             if response.headers.get("cf-mitigated"):
                 raise FabListingError("Cloudflare challenge", reason="Cloudflare challenge", blocked=True)
@@ -183,7 +206,7 @@ def build_listing_metadata(
             for f in listing.get("assetFormats") or []
             if (f.get("assetFormatType") or {}).get("code")
         ],
-        "thumbnail_url": str(thumbnails[0].get("mediaUrl") or ""),
+        "thumbnail_url": safe_thumbnail_url(thumbnails[0].get("mediaUrl")),
     }
 
 

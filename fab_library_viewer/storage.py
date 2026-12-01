@@ -9,6 +9,7 @@ import sys
 import tempfile
 from uuid import UUID
 
+from .fab_listing import safe_thumbnail_url
 
 ENV_CATALOG = "FAB_LIBRARY_VIEWER_CATALOG"
 SCHEMA_VERSION = 4
@@ -66,6 +67,15 @@ def read_document(location):
 
 
 def persist_document(location, document):
+    items = document.get("items")
+    if isinstance(items, list):
+        document = {
+            **document, "items": [
+                {**item, "thumbnail_url": safe_thumbnail_url(item["thumbnail_url"])}
+                if isinstance(item, dict) and "thumbnail_url" in item else item
+                for item in items
+            ],
+        }
     location.parent.mkdir(parents=True, exist_ok=True)
     pending = None
     try:
@@ -129,6 +139,7 @@ def project_catalog(document):
     for row in rows:
         asset = {key: str(row.get(key) or "").strip() for key in TEXT_FIELDS if key != "enrich_note"}
         asset["enrich_note"] = str(row.get("enrich_note") or "")
+        asset["thumbnail_url"] = safe_thumbnail_url(row.get("thumbnail_url"))
         if asset["listing_id"]:
             identifier = fab_id(asset["listing_id"])
             asset.update(listing_id=identifier, listing_url="https://www.fab.com/listings/" + identifier)
