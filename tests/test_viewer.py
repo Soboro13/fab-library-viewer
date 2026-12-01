@@ -7,6 +7,7 @@ import http.client
 import io
 import json
 import os
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -17,7 +18,7 @@ import urllib.error
 from email.message import Message
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from fab_library_viewer import __main__ as cli, fab_listing, operations as catalog, server, storage
 
@@ -1716,6 +1717,33 @@ class ViewerServerTests(unittest.TestCase):
         for body in (b"{", b"\xff", b"[]"):
             with self.subTest(body=body):
                 self.assertEqual(self.request("POST", "/api/tags", body, {"Content-Type": "application/json"})[0], 400)
+
+    def test_socket_shutdown_sends_fin_before_bounded_discard(self):
+        peer = Mock()
+        received = 0
+
+        def receive(size):
+            nonlocal received
+            received += size
+            self.assertLessEqual(received, server.CONNECTION_DRAIN_BYTES)
+            return b"x" * size
+
+        peer.recv.side_effect = receive
+        with patch.object(server, "monotonic", return_value=0):
+            self.server.shutdown_request(peer)
+        self.assertEqual(peer.method_calls[0], call.shutdown(socket.SHUT_WR))
+        self.assertEqual(received, server.CONNECTION_DRAIN_BYTES)
+        peer.close.assert_called_once_with()
+
+    def test_socket_shutdown_deadline_does_not_restart_when_bytes_arrive(self):
+        peer = Mock()
+        peer.recv.return_value = b"x"
+        budget = server.CONNECTION_DRAIN_SECONDS
+        with patch.object(server, "monotonic", side_effect=(0, 0, budget / 2, budget)):
+            self.server.shutdown_request(peer)
+        self.assertEqual(peer.settimeout.call_args_list, [call(budget), call(budget / 2)])
+        self.assertEqual(peer.recv.call_count, 2)
+        peer.close.assert_called_once_with()
 
     def test_request_size_and_tag_validation_leave_file_unchanged(self):
         original = self.destination.read_bytes()

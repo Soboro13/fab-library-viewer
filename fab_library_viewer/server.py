@@ -13,6 +13,7 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from time import monotonic
 from typing import Any, Optional
 from uuid import UUID
 
@@ -27,6 +28,8 @@ PACKAGE_ROOT = Path(__file__).resolve().parent
 DEFAULT_VIEW_PORT = 38765
 DEFAULT_ENRICH_LIMIT = 10
 MAX_REQUEST_BYTES = 16 * 1024
+CONNECTION_DRAIN_BYTES = 64 * 1024
+CONNECTION_DRAIN_SECONDS = 0.25
 _LOCAL_PATH = re.compile(r"\b[a-z]:[\\/]|\\\\|file://|(?<![:/])//[^/\s]|(?<![\w:/])/(?=[^\s/])", re.IGNORECASE)
 
 
@@ -77,6 +80,26 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
             if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
                 self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             super().server_bind()
+
+        def shutdown_request(self, request: socket.socket) -> None:
+            # Closing immediately can reset the connection if rejected body bytes arrive late.
+            try:
+                request.shutdown(socket.SHUT_WR)
+                remaining = CONNECTION_DRAIN_BYTES
+                deadline = monotonic() + CONNECTION_DRAIN_SECONDS
+                while remaining:
+                    timeout = deadline - monotonic()
+                    if timeout <= 0:
+                        break
+                    request.settimeout(timeout)
+                    data = request.recv(min(remaining, 8192))
+                    if not data:
+                        break
+                    remaining -= len(data)
+            except OSError:
+                pass
+            finally:
+                self.close_request(request)
 
     def snapshot() -> dict[str, Any]:
         catalog = read_document(catalog_path)
