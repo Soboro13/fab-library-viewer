@@ -2,8 +2,11 @@
 
 import importlib.util
 import io
+import os
 from pathlib import Path
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -18,6 +21,31 @@ spec.loader.exec_module(builder)
 
 
 class PortableBuildTests(unittest.TestCase):
+    def test_cli_writes_utf8_to_cp1252_pipes(self):
+        bootstrap = """
+import argparse
+import runpy
+import sys
+
+# The embeddable runtime can ignore PYTHONIOENCODING.
+for output in (sys.stdout, sys.stderr):
+    output.reconfigure(encoding="cp1252", errors="strict")
+
+def korean_help(parser):
+    print("이 창을 닫으면 뷰어가 종료됩니다.")
+    print("한글 오류", file=sys.stderr)
+
+argparse.ArgumentParser.print_help = korean_help
+sys.argv = [sys.argv[1], "--help"]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        environment = dict(os.environ, PYTHONIOENCODING="cp1252:strict")
+        result = subprocess.run([sys.executable, "-B", "-c", bootstrap, builder.__file__],
+                                env=environment, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.decode("utf-8").strip(), "이 창을 닫으면 뷰어가 종료됩니다.")
+        self.assertEqual(result.stderr.decode("utf-8").strip(), "한글 오류")
+
     def test_mismatched_python_digest_never_creates_an_output_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "output"
