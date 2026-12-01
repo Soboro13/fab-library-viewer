@@ -213,7 +213,8 @@ def verify(archive_path):
         raise ValueError("Portable viewer verification requires Windows.")
     system32 = Path(os.environ["SystemRoot"]) / "System32"
     with tempfile.TemporaryDirectory(prefix="portable-viewer-") as scratch:
-        base = Path(scratch)
+        # Windows TEMP may spell this directory with an 8.3 alias.
+        base = Path(scratch).resolve(strict=True)
         unpacked = base / "한글 테스트 경로"
         with ZipFile(archive_path) as archive:
             extract_zip(archive, unpacked)

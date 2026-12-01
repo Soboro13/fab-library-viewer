@@ -34,7 +34,8 @@ class PortableBuildTests(unittest.TestCase):
         members = ("../outside", "folder/../../outside", "/absolute", "C:/absolute",
                    r"..\outside", "folder/file:alternate", "folder/NUL.txt", link)
         with tempfile.TemporaryDirectory() as temporary:
-            output = Path(temporary) / "output"
+            base = Path(temporary).resolve(strict=True)
+            output = base / "output"
             for member in members:
                 with self.subTest(member=member):
                     data = io.BytesIO()
@@ -45,7 +46,7 @@ class PortableBuildTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "Unsafe ZIP member"):
                             builder.extract_zip(archive, output)
                     self.assertFalse(output.exists())
-                    self.assertFalse((Path(temporary) / "outside").exists())
+                    self.assertFalse((base / "outside").exists())
 
     def test_zip_rejects_case_aliases_and_file_directory_collisions(self):
         for names in (("A.txt", "a.txt"), ("DIR/one", "dir/two"), ("item", "item/child")):
@@ -54,7 +55,7 @@ class PortableBuildTests(unittest.TestCase):
                 with ZipFile(data, "w") as archive:
                     for name in names:
                         archive.writestr(name, b"fixture")
-                output = Path(temporary) / "output"
+                output = Path(temporary).resolve(strict=True) / "output"
                 with ZipFile(data) as archive:
                     with self.assertRaisesRegex(ValueError, "Duplicate|Conflicting"):
                         builder.extract_zip(archive, output)
@@ -66,7 +67,7 @@ class PortableBuildTests(unittest.TestCase):
             with ZipFile(data, "w") as archive:
                 archive.writestr("python/", b"")
                 archive.writestr("python/LICENSE.txt", b"fixture")
-            output = Path(temporary) / "output"
+            output = Path(temporary).resolve(strict=True) / "output"
             with ZipFile(data) as archive:
                 builder.extract_zip(archive, output)
             self.assertEqual((output / "python" / "LICENSE.txt").read_bytes(), b"fixture")

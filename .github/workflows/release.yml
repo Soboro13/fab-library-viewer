@@ -23,7 +23,7 @@ jobs:
       - name: Build the portable viewer
         run: python tools/build_portable.py build --tag "$env:BUILD_TAG"
       - name: Check the ZIP without Python on PATH
-        run: python tools/build_portable.py verify "dist/fab-library-viewer-${env:BUILD_TAG}-windows.zip"
+        run: python tools/ci_diagnostics.py tools/build_portable.py verify "dist/fab-library-viewer-${env:BUILD_TAG}-windows.zip"
       - name: Pass verified files to the release job
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
