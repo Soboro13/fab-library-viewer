@@ -1,0 +1,89 @@
+name: Portable Windows ZIP
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    env:
+      BUILD_TAG: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'ci' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: Build the portable viewer
+        run: python tools/build_portable.py build --tag "$env:BUILD_TAG"
+      - name: Check the ZIP without Python on PATH
+        run: python tools/build_portable.py verify "dist/fab-library-viewer-${env:BUILD_TAG}-windows.zip"
+      - name: Pass verified files to the release job
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-release
+          path: |
+            dist/fab-library-viewer-${{ env.BUILD_TAG }}-windows.zip
+            dist/fab-library-viewer-${{ env.BUILD_TAG }}-windows.zip.sha256
+            dist/fab-library-viewer-${{ env.BUILD_TAG }}-release-notes.md
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    concurrency:
+      group: portable-release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-release
+          path: dist
+      - name: Publish the verified ZIP and checksum
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd dist
+          zip="fab-library-viewer-${RELEASE_TAG}-windows.zip"
+          checksum="$zip.sha256"
+          notes="fab-library-viewer-${RELEASE_TAG}-release-notes.md"
+          sha256sum --check "$checksum"
+
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --title "$RELEASE_TAG" --notes-file "$notes" --draft
+          fi
+
+          assets="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          previous="$(mktemp -d)"
+          for asset in "$zip" "$checksum"; do
+            if grep -Fxq -- "$asset" <<<"$assets"; then
+              gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "$previous"
+              if ! cmp -- "$asset" "$previous/$asset"; then
+                echo "Existing asset differs: $asset" >&2
+                exit 1
+              fi
+            else
+              gh release upload "$RELEASE_TAG" "$asset" --repo "$GITHUB_REPOSITORY"
+            fi
+          done
+
+          draft="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')"
+          if [[ "$draft" == true ]]; then
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes" --draft=false
+          fi

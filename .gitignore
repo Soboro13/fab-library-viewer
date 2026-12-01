@@ -2,6 +2,10 @@
 /.tooling/
 /.test-data/
 /.package-test/
+/dist/
+fab-library-viewer-*-windows.zip
+fab-library-viewer-*-windows.zip.sha256
+fab-library-viewer-*-release-notes.md
 
 # 개인 라이브러리 파일
 **/library_catalog.json

@@ -4,6 +4,8 @@ setlocal DisableDelayedExpansion
 title Fab Library Viewer
 echo 이 창을 닫으면 뷰어가 종료됩니다.
 
+if exist "%~dp0python\python.exe" goto bundled
+
 python -c "import sys; sys.exit(sys.version_info < (3, 9))" >nul 2>&1
 if not errorlevel 1 (
     set "fab_viewer_python=python"
@@ -15,9 +17,16 @@ if not errorlevel 1 (
     goto launch
 )
 
-echo Python 3.9 이상이 필요합니다. Python을 설치한 뒤 다시 실행하세요.
+echo 실행할 Python 3.9 이상을 찾지 못했습니다.
+echo 1. 아래 Releases에서 Python이 포함된 Windows ZIP을 받아 모두 풀고 open-viewer.bat을 실행하세요.
+echo    https://github.com/Soboro13/fab-library-viewer/releases/latest
+echo 2. 또는 python.org에서 Python 3.9 이상을 설치한 뒤 다시 실행하세요.
+echo    https://www.python.org/downloads/windows/
 pause <con
 exit /b 1
+
+:bundled
+set fab_viewer_python="%~dp0python\python.exe"
 
 :launch
 pushd "%~dp0"
