@@ -1,0 +1,1693 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>내 Fab 라이브러리</title>
+<style>
+:root {
+  --bg: #0f1013; --panel: #17181d; --panel-2: #1f2027; --panel-3: #262731; --line: #2b2c35; --line-2: #3a3b46;
+  --text: #ecedf0; --muted: #a3a4b0; --faint: #8a8b96;
+  --accent: #5ca8ff; --accent-bg: rgba(92, 168, 255, .15);
+  --ok: #4fd69c; --err: #ff8a8f; --err-bg: rgba(255, 110, 118, .12);
+  --style: #dcb0ff; --style-bg: rgba(190, 120, 255, .16); --feat: #8ad8ec; --feat-bg: rgba(90, 200, 230, .14);
+  --user: #ffd77a; --user-bg: rgba(255, 209, 102, .14);
+  --official: #3cc8ff;  /* Epic-owned publishers: bright sky blue, apart from the version badge blue */
+  --refused: #ff9a52; --refused-bg: rgba(255, 130, 50, .13);  /* Fab refused public info: orange, apart from the yellow 'not fetched yet' */
+  --r: 8px; --side: 268px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 "Pretendard", "Malgun Gothic", "Segoe UI", system-ui, sans-serif; }
+a { color: inherit; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* top bar */
+.top { display: flex; align-items: center; gap: 14px; padding: 10px 20px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.brand { font-weight: 700; font-size: 17px; white-space: nowrap; }
+.summary { flex: 1; min-width: 0; color: var(--muted); font-size: 13px; display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: baseline; }
+.summary b { color: var(--text); font-weight: 600; }
+.summary .note { color: var(--faint); font-size: 12px; }
+.sync { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 6px;
+  border: 1px solid var(--accent); background: var(--accent-bg); color: var(--accent); font-weight: 600; white-space: nowrap; }
+.sync:disabled { opacity: .7; cursor: progress; }
+.spin { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; border-right-color: currentColor; opacity: .6; } }
+.banner { padding: 10px 20px; border-bottom: 1px solid var(--line); background: #141a24; font-size: 13px; display: flex; gap: 12px; align-items: flex-start; }
+.banner.error { background: #2a1517; color: var(--err); }
+.banner .msg { flex: 1; }
+.banner details { margin-top: 4px; color: var(--muted); }
+.banner ul { margin: 4px 0 0; padding-left: 18px; }
+.banner .close { background: none; border: 1px solid var(--line-2); border-radius: 6px; padding: 2px 10px; color: var(--muted); }
+.banner.warn { background: #2a2214; color: var(--user); }
+.banner progress { display: block; width: min(420px, 100%); height: 6px; margin-top: 6px; accent-color: var(--accent); }
+.summary .pend { color: var(--user); }
+.about[open] { flex-basis: 100%; }
+.about summary { cursor: pointer; color: var(--faint); list-style: none; }
+.about summary::before { content: "ⓘ "; }
+.about summary:hover { color: var(--muted); }
+.about p { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.sync.stop { border-color: var(--err); background: var(--err-bg); color: var(--err); }
+
+/* layout */
+.layout { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); min-height: calc(100vh - 54px); }
+aside { background: var(--panel); border-right: 1px solid var(--line); padding: 14px 14px 30px; }
+.side-toggle { display: none; }
+.search { width: 100%; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 6px; padding: 8px 10px; }
+.search:focus { border-color: var(--accent); outline: none; }
+.sec { margin-top: 18px; }
+.sec h2 { font-size: 12px; font-weight: 700; color: var(--muted); margin: 0 0 4px; letter-spacing: .03em; }
+.sec select { width: 100%; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 6px; padding: 7px 8px; }
+.hint { font-size: 12px; color: var(--faint); margin-top: 4px; }
+.row { display: flex; width: 100%; align-items: baseline; gap: 8px; padding: 3px 8px; margin: 1px 0; border: 0; border-radius: 4px;
+  background: none; text-align: left; color: var(--text); }
+.row:hover { background: var(--panel-2); }
+.row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .n { color: var(--faint); font-variant-numeric: tabular-nums; font-size: 13px; }
+.row[aria-pressed="true"] { background: var(--accent-bg); color: var(--accent); font-weight: 700; box-shadow: inset 3px 0 0 var(--accent); }
+.row[aria-pressed="true"] .n { color: var(--accent); }
+.row.none .name { color: var(--muted); font-style: italic; }
+/* collapsible facet sections */
+.sec-tools { display: flex; gap: 6px; margin-top: 16px; }
+.sec-tools button { flex: 1; background: none; border: 1px solid var(--line-2); border-radius: 6px; padding: 4px 6px; color: var(--muted); font-size: 12px; }
+.sec-tools button:hover { color: var(--text); border-color: var(--faint); }
+.fsec { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
+.fsec h2 { margin: 0; font-size: inherit; }
+.sec-head { display: flex; width: 100%; align-items: baseline; gap: 6px; background: none; border: 0; border-radius: 4px; padding: 6px 8px;
+  color: var(--text); font-size: 13px; font-weight: 700; text-align: left; }
+.sec-head:hover { background: var(--panel-2); }
+.sec-head::before { content: "▸"; color: var(--faint); width: 10px; flex: none; }
+.sec-head[aria-expanded="true"]::before { content: "▾"; }
+.sec-head .pick { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); font-size: 12px; font-weight: 600; }
+.sec-head .cnt { margin-left: auto; color: var(--faint); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.fsec.has-sel .sec-head { background: var(--accent-bg); box-shadow: inset 3px 0 0 var(--accent); }
+.fsec .hint { padding: 0 8px 4px; }
+.official { color: var(--official); font-weight: 700; }
+.vmark { width: 1em; height: 1em; vertical-align: -.15em; margin-left: 4px; color: var(--official); flex: none; }
+.row .name .vmark { margin-left: 3px; }
+/* 설치됨 tab: path, size, open folder */
+.inst { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); min-width: 0; }
+.inst .path { flex: 1; min-width: 0; display: flex; white-space: nowrap; font-family: Consolas, monospace; color: var(--text); }
+.inst .p-head { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }  /* the middle gives way, the folder name stays */
+.inst .p-tail { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.inst .size { flex: none; font-weight: 700; color: var(--ok); }
+.inst-msg { font-size: 12px; margin: 0; }
+.inst-msg.good { color: var(--ok); }
+/* selection (all tabs): a corner box shows on hover/focus, and on every card once anything is picked */
+.pickbox { position: absolute; top: 6px; left: 6px; z-index: 1; display: grid; place-items: center; width: 26px; height: 26px;
+  border-radius: 6px; background: rgba(15, 16, 19, .82); opacity: 0; cursor: pointer; }
+.card:hover .pickbox, .pickbox:focus-within, #list.picking .pickbox { opacity: 1; }
+@media (hover: none) { .pickbox { opacity: 1; } }
+.u-pick { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+/* 제거 (설치됨 tab): red text only, filled red is kept for the final confirm */
+.card.picked { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.act.danger { color: var(--err); border-color: rgba(255, 138, 143, .35); }
+.act.danger:hover { color: var(--err); border-color: var(--err); background: var(--err-bg); }
+button.act:disabled, .u-pick:disabled { opacity: .45; cursor: default; }
+.danger-btn { border: 1px solid var(--err); background: var(--err-bg); color: var(--err); font-weight: 600; border-radius: 6px; padding: 6px 14px; white-space: nowrap; }
+.danger-btn:hover:not(:disabled) { background: rgba(255, 110, 118, .24); }
+.danger-btn:disabled { opacity: .4; cursor: default; }
+.ubar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 12px; margin-bottom: 10px; font-size: 13px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+.ubar.sel .danger-btn { margin-left: auto; padding: 4px 12px; }
+.ubar .linkbtn:disabled { opacity: .45; cursor: default; }
+.ubar .hint { color: var(--faint); font-size: 12px; }
+.ubar progress { width: min(260px, 100%); height: 6px; accent-color: var(--err); }
+.ubar.res { display: block; }
+.ubar.res.bad { border-color: rgba(255, 138, 143, .5); }
+.ubar.res .close { float: right; background: none; border: 1px solid var(--line-2); border-radius: 6px; padding: 2px 10px; color: var(--muted); }
+.ubar.res ul { margin: 6px 0 0; padding-left: 18px; }
+.ubar.res li { margin: 3px 0; }
+.ubar.res li .why { color: var(--err); }
+.ubar details { margin-top: 4px; color: var(--muted); }
+.ubar details code { white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+.ubar .good { color: var(--ok); }
+.manual .u-warn { color: var(--text); background: var(--err-bg); border-left: 3px solid var(--err); padding: 8px 10px; border-radius: 4px; }
+.u-list { list-style: none; margin: 6px 0; padding: 0; max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.u-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 10px; border-top: 1px solid var(--line); }
+.u-list li:first-child { border-top: 0; }
+.u-list .t { font-weight: 600; overflow-wrap: anywhere; }
+.u-list .s { font-weight: 700; color: var(--ok); white-space: nowrap; }
+.u-list code { grid-column: 1 / -1; font: 12px/1.4 Consolas, monospace; color: var(--muted); word-break: break-all; }
+.manual .u-total { color: var(--text); font-weight: 700; text-align: right; }
+.more { background: none; border: 0; color: var(--accent); font-size: 13px; padding: 3px 8px; }
+.clear-all { margin-top: 20px; width: 100%; background: none; border: 1px solid var(--line-2); border-radius: 6px; padding: 7px; color: var(--muted); }
+.clear-all:hover { color: var(--text); border-color: var(--faint); }
+/* 모음집: named folders the user puts assets in (a mark only, files never move) */
+.ico { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; vertical-align: -2px; }
+.ico.full { fill: currentColor; }
+.coll-h { display: flex; align-items: baseline; gap: 6px; }
+.coll-h h2 { flex: 1; }
+.coll-sec .row .ico { align-self: center; color: var(--faint); }
+.coll-sec .row[aria-pressed="true"] .ico { color: var(--accent); }
+.coll-sec .hint { padding: 0 2px; line-height: 1.5; }
+.coll-add { background: none; border: 1px dashed var(--line-2); border-radius: 4px; color: var(--muted); font-size: 12px; padding: 2px 9px; margin-top: 4px; }
+.coll-add:hover { color: var(--accent); border-color: var(--accent); }
+.cbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 12px; padding: 8px 12px; font-size: 13px; color: var(--muted);
+  background: var(--accent-bg); border: 1px solid rgba(92, 168, 255, .35); border-left: 3px solid var(--accent); border-radius: var(--r); }
+.cbar .ico { width: 17px; height: 17px; color: var(--accent); }
+.cbar b { color: var(--text); font-size: 16px; overflow-wrap: anywhere; }
+.cbar .c-acts { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
+.cbtn { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; max-width: 230px; min-width: 0; background: none;
+  border: 1px solid var(--line-2); border-radius: 4px; color: var(--muted); font-size: 12px; padding: 1px 8px; }
+.cbtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cbtn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+.cbtn.in { color: var(--accent); background: var(--accent-bg); border-color: rgba(92, 168, 255, .45); }
+.cbtn:disabled { opacity: .45; cursor: default; }
+.ubar .sel-acts { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ubar.sel .sel-acts .danger-btn { margin-left: 0; }
+.ubar .act .ico { margin-right: 3px; }
+.ubar.cnote { display: block; }
+.ubar.cnote.bad { border-color: rgba(255, 138, 143, .5); color: var(--err); }
+.ubar.cnote .close { float: right; background: none; border: 1px solid var(--line-2); border-radius: 6px; padding: 2px 10px; color: var(--muted); }
+.cpop { position: fixed; z-index: 30; width: 290px; max-width: calc(100vw - 16px); background: var(--panel); border: 1px solid var(--line-2);
+  border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, .55); padding: 10px 10px 8px; font-size: 13px; }
+.cpop h2 { margin: 0 0 6px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpop h2 span { color: var(--muted); font-weight: 400; }
+.cp-list { list-style: none; margin: 0; padding: 0; max-height: min(260px, 40vh); overflow: auto; }
+.cp-list label { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 4px; cursor: pointer; }
+.cp-list label:hover { background: var(--panel-2); }
+.cp-list input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.cp-list .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-list .n { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.cp-new { display: flex; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.c-input { flex: 1; min-width: 0; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 4px; padding: 3px 7px; font-size: 13px; }
+.c-input:focus { border-color: var(--accent); outline: none; }
+.cpop .hint { margin: 6px 2px 0; }
+.cmsg { font-size: 12px; margin: 6px 2px 0; color: var(--err); }
+.cp-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
+.c-list { list-style: none; margin: 8px 0; padding: 0; max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.c-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 7px 10px; border-top: 1px solid var(--line); }
+.c-list li:first-child { border-top: 0; }
+.c-list .name { flex: 1; min-width: 120px; font-weight: 600; overflow-wrap: anywhere; }
+.c-list .n { color: var(--faint); font-size: 12px; white-space: nowrap; }
+.c-list .c-btns { display: flex; gap: 4px; }
+.c-list .mv { min-width: 30px; }
+.c-list .m-msg { flex-basis: 100%; margin: 0; }
+.c-confirm { flex-basis: 100%; background: var(--err-bg); border-left: 3px solid var(--err); border-radius: 4px; padding: 8px 10px; }
+.manual .c-confirm p { color: var(--text); margin: 0 0 8px; }
+.manual .c-confirm .m-btns { margin-top: 0; }
+.c-new-row { display: flex; gap: 6px; }
+
+/* main */
+main { padding: 14px 22px 40px; min-width: 0; }
+.tabs { display: flex; gap: 22px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.tab { background: none; border: 0; padding: 4px 0 8px; font-size: 20px; font-weight: 700; color: var(--faint); border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.tab:hover { color: var(--muted); }
+.tab[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.sortnote { margin: 6px 0 10px; color: var(--muted); font-size: 13px; }
+.status { display: flex; gap: 8px 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.status .count { font-weight: 700; }
+.fchip { border: 1px solid var(--accent); background: var(--accent-bg); color: var(--accent); border-radius: 999px; padding: 1px 10px; font-size: 12px; }
+.fchip::after { content: " ✕"; }
+.linkbtn { background: none; border: 0; color: var(--muted); text-decoration: underline; font-size: 12px; padding: 0 4px; }
+.hidden-note { color: var(--faint); font-size: 12px; }
+
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.card { position: relative; display: grid; grid-template-columns: 136px minmax(0, 1fr); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; min-height: 150px; }
+.thumb { width: 136px; height: 100%; min-height: 150px; object-fit: cover; display: block; background: var(--panel-2); }
+.thumb.missing { display: grid; place-items: center; background: hsl(var(--h, 230) 14% 17%); }
+.thumb.missing span { font-size: 44px; font-weight: 700; line-height: 1; color: hsl(var(--h, 230) 22% 42%); }
+.body { padding: 10px 12px 10px 14px; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.head { display: flex; gap: 10px; align-items: flex-start; }
+.head h3 { flex: 1; min-width: 0; margin: 0; font-size: 18px; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ver { flex: none; font-weight: 700; font-size: 13px; color: var(--accent); background: var(--accent-bg); border-radius: 4px; padding: 2px 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ver.none { color: var(--faint); background: var(--panel-2); font-weight: 400; }
+.by { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.chip { border: 0; border-radius: 4px; padding: 2px 8px; font-size: 12px; white-space: nowrap; }
+.chip.style { background: var(--style-bg); color: var(--style); }
+.chip.feat { background: var(--feat-bg); color: var(--feat); }
+.chip.on { box-shadow: inset 0 0 0 1px currentColor; }
+.chip.plus { background: var(--panel-2); color: var(--muted); }
+.utag { display: inline-flex; align-items: stretch; border-radius: 4px; background: var(--user-bg); color: var(--user); font-size: 12px; }
+.utag button { background: none; border: 0; color: inherit; padding: 2px 4px 2px 8px; font-size: 12px; }
+.utag button.x { padding: 2px 7px 2px 3px; opacity: .75; }
+.utag button.x:hover { opacity: 1; }
+.utag.pending { opacity: .55; }
+.tag-add { background: none; border: 1px dashed var(--line-2); border-radius: 4px; color: var(--muted); font-size: 12px; padding: 1px 8px; }
+.tag-add:hover { color: var(--user); border-color: var(--user); }
+.tag-input { width: 150px; background: var(--panel-2); border: 1px solid var(--user); border-radius: 4px; padding: 1px 6px; font-size: 12px; }
+.aux { margin-top: auto; display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.pill { border-radius: 999px; padding: 1px 9px; white-space: nowrap; }
+.pill.dl { color: #0f1013; background: var(--ok); font-weight: 700; }
+.pill.nodl { color: var(--muted); border: 1px solid var(--line-2); }
+.pend-note { font-size: 12px; color: var(--muted); margin: 0; }
+.pend-note b { color: var(--user); font-weight: 600; }
+.pend-note b::before { content: "● "; }
+.pend-note.legacy b { color: var(--muted); }
+.pend-note.nopub b { color: var(--refused); }
+.manual-btn { border: 1px solid var(--refused); background: var(--refused-bg); color: var(--refused); border-radius: 4px; font-size: 12px; padding: 0 8px; margin-left: 4px; }
+.manual-btn:hover { background: rgba(255, 130, 50, .25); }
+.summary .refused-link { background: none; border: 0; padding: 0; color: var(--refused); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.summary .refused-link b { color: var(--refused); }
+.banner.refused { background: #2a1b10; color: var(--refused); }
+.banner.refused details { margin: 0; color: var(--refused); }
+.banner.refused summary { cursor: pointer; }
+.banner.refused li { color: var(--text); margin: 3px 0; }
+.banner.refused li .why { color: var(--muted); }
+.banner.refused h3 { margin: 8px 0 0; font-size: 13px; font-weight: 600; }
+.act.maybe-gone::after { content: " ?"; color: var(--refused); font-weight: 700; }
+.ok-note { font-size: 12px; color: var(--ok); margin: 0; }
+dialog.manual { width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 32px); background: var(--panel); color: var(--text);
+  border: 1px solid var(--line-2); border-radius: 10px; padding: 18px 20px; }
+dialog.manual::backdrop { background: rgba(0, 0, 0, .6); }
+.manual h2 { margin: 0 0 8px; font-size: 18px; }
+.manual h2 span { color: var(--muted); font-weight: 400; }
+.manual h3 { margin: 16px 0 6px; font-size: 14px; }
+.manual p { margin: 4px 0; font-size: 13px; color: var(--muted); line-height: 1.6; }
+.manual .m-row { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-bottom: 6px; }
+.manual .m-row code { font-size: 12px; color: var(--faint); word-break: break-all; }
+.manual label { display: block; font-size: 12px; color: var(--muted); margin: 4px 0 3px; }
+.manual textarea { width: 100%; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 6px; padding: 6px 8px;
+  font: 12px/1.4 Consolas, monospace; color: var(--text); resize: vertical; }
+.manual textarea:focus { border-color: var(--accent); outline: none; }
+.manual .m-gone { color: var(--refused); }
+.manual .m-msg { min-height: 1.2em; font-size: 12px; margin: 3px 0 0; }
+.manual .m-msg.bad { color: var(--err); }
+.manual .m-msg.good { color: var(--ok); }
+.manual .m-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+.manual .m-btns .sync { margin-left: 0; }
+.banner .raw code { white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+.aux .acts { margin-left: auto; display: flex; gap: 6px; }
+.act { font-size: 12px; text-decoration: none; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); white-space: nowrap; }
+.act:hover { border-color: var(--accent); color: var(--accent); }
+.act[aria-disabled="true"] { opacity: .45; pointer-events: none; }
+.err { color: var(--err); background: var(--err-bg); border-radius: 4px; padding: 3px 8px; font-size: 12px; margin: 0; }
+
+.empty { padding: 60px 20px; text-align: center; color: var(--muted); }
+.empty h2 { color: var(--text); font-size: 18px; margin: 0 0 8px; }
+.empty .sync { margin: 16px auto 0; }
+
+@media (max-width: 1180px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 820px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  aside { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 14px; }
+  .side-toggle { display: flex; width: 100%; justify-content: space-between; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 6px; padding: 8px 12px; }
+  aside:not(.open) .side-body { display: none; }
+  .side-body { margin-top: 10px; }
+  main { padding: 12px 14px 30px; }
+  .tab { font-size: 16px; }
+  .card { grid-template-columns: 96px minmax(0, 1fr); }
+  .thumb { width: 96px; }
+  .thumb.missing span { font-size: 32px; }
+  .head h3 { font-size: 16px; }
+  .top { padding: 10px 14px; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">내 Fab 라이브러리</div>
+  <div class="summary" id="summary"></div>
+  <button class="sync" id="sync" type="button">동기화</button>
+</header>
+<div id="banner"></div>
+<div class="layout">
+  <aside id="aside">
+    <button class="side-toggle" id="side-toggle" type="button" aria-expanded="false" aria-controls="side-body"></button>
+    <div class="side-body" id="side-body">
+      <label class="sr" for="q">제목 검색</label>
+      <input class="search" id="q" type="search" placeholder="제목 검색" autocomplete="off">
+      <div class="sec" id="ver-sec">
+        <h2><label for="ver">내 프로젝트 엔진 버전</label></h2>
+        <select id="ver"></select>
+        <div class="hint">고르면 그 버전을 지원하는 것만 보입니다</div>
+      </div>
+      <div class="sec coll-sec" id="coll-sec"></div>
+      <div id="facets"></div>
+      <button class="clear-all" id="clear-all" type="button" data-act="clear">필터 모두 지우기</button>
+    </div>
+  </aside>
+  <main>
+    <div id="cbar"></div>
+    <div class="tabs" id="tabs" role="group" aria-label="정렬"></div>
+    <p class="sortnote" id="sortnote"></p>
+    <div id="ubar"></div>
+    <div class="status" id="status" aria-live="polite"></div>
+    <div id="list"></div>
+  </main>
+</div>
+<datalist id="tag-suggest"></datalist>
+<dialog class="manual" id="manual" aria-labelledby="m-title"></dialog>
+<dialog class="manual" id="uninst" aria-labelledby="u-title" aria-describedby="u-warn"></dialog>
+<dialog class="manual" id="coll" aria-labelledby="c-title"></dialog>
+<div class="cpop" id="cpop" role="dialog" aria-labelledby="cp-title" hidden></div>
+<script>
+'use strict';
+// Korean names for raw catalog values; anything missing here is shown as-is.
+const KIND = {'3d-model': '3D 모델', 'tutorials-examples': '튜토리얼·예제', 'material': '머티리얼', 'animation': '애니메이션',
+  'vfx': 'VFX', 'audio': '오디오', 'game-system': '게임 시스템', 'game-template': '게임 템플릿', 'tool-and-plugin': '툴·플러그인',
+  'ui': 'UI', 'hdri': 'HDRI', 'decal': '데칼', 'brush': '브러시', 'sprites-and-flipbooks': '스프라이트·플립북', 'environment': '환경'};
+const DIST = {asset_pack: '에셋 팩', complete_project: '완성 프로젝트', code_plugin: '코드 플러그인'};
+const TAG_KO = {Realistic: '사실적', Stylized: '스타일라이즈드', Cartoon: '카툰', Anime: '애니', Lowpoly: '로우폴리', Pixel: '픽셀',
+  Voxel: '복셀', Fantasy: '판타지', Gothic: '고딕', Scifi: 'SF', Cyberpunk: '사이버펑크', Medieval: '중세', Modern: '현대',
+  Postapocalyptic: '포스트아포칼립스', Steampunk: '스팀펑크', Retro: '레트로', Victorian: '빅토리아풍', Ancient: '고대',
+  Abstract: '추상', Grunge: '그런지', Isometric: '아이소메트릭', Minimalist: '미니멀',
+  Pbr: 'PBR', Animated: '애니메이션 포함', Rigged: '리깅', Niagara: 'Niagara', Nanite: 'Nanite', Lumen: 'Lumen',
+  Blueprint: '블루프린트', Modular: '모듈식', Procedural: '절차적', Destructible: '파괴 가능', Seamless: '심리스', Pcg: 'PCG',
+  Metasounds: 'MetaSounds', Umg: 'UMG', Controlrig: 'Control Rig', Epicskeleton: 'Epic 스켈레톤',
+  Level: '레벨(맵)', Script: '스크립트', Animationblueprint: '애니메이션 블루프린트', Editorutilities: '에디터 유틸리티',
+  // Fab "Materials" feature group
+  Wood: '나무', Cloth: '천', Stone: '돌', Transparent: '투명', Emissive: '발광', Fabric: '직물', Glass: '유리', Leather: '가죽',
+  Metal: '금속', Metallic: '금속성', Organic: '유기물', Paper: '종이', Plastic: '플라스틱', Reflective: '반사'};
+const CATEGORY_KO = {'Humans': '인간', 'Creatures & Monsters': '크리처·몬스터', 'Characters & Creatures': '캐릭터·크리처',
+  'Gameplay Features': '게임플레이 기능', 'Fantasy': '판타지', 'Sci-Fi': 'SF', 'Network & Multiplayer': '네트워크·멀티플레이',
+  'Cities': '도시', 'Abandoned': '폐허', 'Sound Effects': '효과음', 'Weapons & Combat': '무기·전투', 'Trees': '나무',
+  'Environments': '환경', 'Temple': '신전', 'Tables': '테이블', 'Characters': '캐릭터', 'Animations': '애니메이션',
+  'Props': '소품', 'Vehicles': '탈것', 'Architecture': '건축', 'Nature': '자연', 'Weapons': '무기', 'Buildings': '건물',
+  'Interior': '실내', 'Materials': '머티리얼', 'Music': '음악',
+  // old Marketplace category paths the launcher files still carry for some products
+  'assets': '에셋', 'assets/2d': '2D 에셋', 'assets/animations': '애니메이션', 'assets/archvis': '건축 시각화',
+  'assets/blueprints': '블루프린트', 'assets/characters': '캐릭터', 'assets/environments': '환경', 'assets/fx': '이펙트',
+  'assets/materials': '머티리얼', 'assets/music': '음악', 'assets/props': '소품', 'assets/showcasedemos': '쇼케이스·데모',
+  'assets/soundfx': '효과음', 'assets/textures': '텍스처', 'assets/weapons': '무기', 'assets/ui': 'UI',
+  'plugins': '플러그인', 'plugins/engine': '엔진 플러그인', 'projects': '프로젝트', 'projects/completeprojects': '완성 프로젝트',
+  'projects/showcases': '쇼케이스 프로젝트', 'projects/tutorials': '튜토리얼 프로젝트'};
+const STATUS = {downloaded: '설치됨', not_downloaded: '설치 안 됨', unenriched: 'Fab 정보 받기 전', nopublic: 'Fab 공개 정보 없음', legacy: '옛 Marketplace 항목'};
+const NONE = '_none';
+const FOLD = 8;  // rows shown before "더 보기"
+const LAST_MINOR = {4: 27};  // UE 4.27 is followed by 5.0
+
+const tagLabel = v => TAG_KO[v] || v;
+const FACETS = [
+  {key: 'k', title: '종류', get: it => it.listing_type ? [it.listing_type] : [NONE], label: v => KIND[v] || v, none: '정보 없음'},
+  {key: 'd', title: '구성', get: it => it.distribution_method ? [it.distribution_method] : [NONE], label: v => DIST[v] || v, none: '정보 없음'},
+  {key: 's', title: '스타일', get: it => it.style_tags.length ? it.style_tags : [NONE], label: tagLabel, none: '스타일 미지정'},
+  {key: 'f', title: '기능 태그', get: it => it.feature_tags.length ? it.feature_tags : [NONE], label: tagLabel, none: '기능 태그 없음'},
+  {key: 'c', title: '카테고리', get: it => it.category ? [it.category] : [NONE], label: v => CATEGORY_KO[v] || v, none: '정보 없음'},
+  {key: 'p', title: '제작자', get: it => it.publisher ? [it.publisher] : [NONE], label: v => v, none: '알 수 없음'},
+  {key: 'u', title: '내 태그', get: it => it.user_tags.length ? it.user_tags : [NONE], label: v => v, none: '태그 없음'},
+  // one section, two questions: downloaded or not, and whether Fab info has arrived (OR within the section like the others)
+  {key: 'st', title: '상태', get: it => [it.local_path ? 'downloaded' : 'not_downloaded'].concat(!it.listing_id ? ['legacy'] : unenriched(it) ? ['unenriched'] : it.enrich_note ? ['nopublic'] : []),
+    label: v => STATUS[v] || v},
+];
+// has a Fab id but no Fab info yet (title, publisher, thumbnail and maybe versions come from the launcher)
+function unenriched(it) { return !!it.listing_id && !it.enriched_at; }
+// Fab answered but gave no public info (enrich_note = Fab's reason, verbatim); the server does not retry these
+const NOTE_KO = {'Mature content hidden for user': '성인 콘텐츠로 분류돼 로그인 없이는 Fab에서 정보를 받을 수 없습니다'};
+// a 404 note (exact wording is the server's) means the public listing was taken down
+const gone = it => /HTTP 404/.test(it.enrich_note || '');
+const noteKo = n => NOTE_KO[n] || (/HTTP 404/.test(n) ? 'Fab에서 공개 목록이 내려가 정보를 받을 수 없습니다' : n);
+// server wording -> Korean; unknown text is shown as is
+const STOP_KO = {
+  'Blocked response; no further requests sent.': 'Fab이 요청을 막아 멈췄습니다.',
+  'Only failed products remain. Retry synchronization to try them again.': '실패한 항목만 남아 멈췄습니다.'};
+const HTTP_KO = {401: '로그인이 필요하다고 Fab이 거절했습니다', 403: 'Fab이 접근을 거부했습니다', 404: 'Fab에서 이 제품을 찾지 못했습니다',
+  429: '요청이 너무 잦다고 Fab이 막았습니다'};
+function reasonKo(r) {
+  r = String(r || '');
+  const m = /^HTTP (\d{3})/.exec(r);
+  if (/Cloudflare/i.test(r)) return 'Fab 보안 확인(Cloudflare)에 막혔습니다';
+  if (m) return (HTTP_KO[m[1]] || (m[1] >= 500 ? 'Fab 서버에 문제가 있었습니다' : 'Fab이 오류로 응답했습니다')) + ` (HTTP ${m[1]})`;
+  if (/^Network error/i.test(r)) return '네트워크 오류로 Fab에 연결하지 못했습니다';
+  return noteKo(r);
+}
+function stopKo(s) {
+  const m = /^Two consecutive failures with the same cause: (.*)$/.exec(s);
+  return STOP_KO[s] || (m ? `같은 이유로 연달아 실패해 멈췄습니다 — ${reasonKo(m[1])}.` : s);
+}
+const FACET = Object.fromEntries(FACETS.map(f => [f.key, f]));
+const SORTS = {
+  name: ['이름순', '제목 가나다·ABC 순서로 정렬'],
+  size: ['용량 큰 순', '설치된 용량이 큰 순서로 정렬 (설치 안 된 것은 뒤로)'],
+  version: ['최신 엔진 지원순', '지원하는 가장 높은 엔진 버전이 최신인 순서로 정렬 (버전 정보 없는 것은 뒤로)'],
+  installed: ['설치됨', ''],  // not a sort: only what is installed on this PC, largest first (note written in renderMain)
+};
+const INSTALL_VALS = ['downloaded', 'not_downloaded'];  // the 상태 values the 설치됨 tab already decides
+const inInstalled = () => state.sort === 'installed';
+// the selection that applies: in the 설치됨 tab the installed/not-installed choice is fixed by the tab
+const eff = key => key === 'st' && inInstalled() ? state.sel.st.filter(v => !INSTALL_VALS.includes(v)) : state.sel[key];
+// Epic-owned publishers shown as official (compared ignoring case and surrounding spaces); add more here
+const OFFICIAL_PUBLISHERS = ['Epic Games', 'Quixel Megascans'];
+const OFFICIAL = new Set(OFFICIAL_PUBLISHERS.map(p => p.toLowerCase()));
+const isOfficial = p => OFFICIAL.has(String(p || '').trim().toLowerCase());
+// verified mark after an official publisher's name: a check in a filled circle, drawn here (no brand logo)
+const OFFICIAL_MARK = '<svg class="vmark" viewBox="0 0 16 16" role="img" aria-label="공식 제작자"><title>공식 제작자 (Epic Games 소속)</title>' +
+  '<circle cx="8" cy="8" r="7.6" fill="currentColor"/><path d="M4.7 8.4l2.2 2.2 4.5-4.7" fill="none" stroke="#0f1013" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const pubHTML = p => isOfficial(p) ? `<span class="official" title="공식 제작자 (Epic Games 소속)">${esc(p)}</span>${OFFICIAL_MARK}` : esc(p);
+// long paths shrink in the middle (CSS ellipsis on the head) and always keep the folder name
+const pathHTML = t => { const i = t.replace(/[\/]+$/, '').search(/[^\/]+$/); return `<span class="p-head">${esc(t.slice(0, i))}</span><span class="p-tail">${esc(t.slice(i))}</span>`; };
+
+// ---------- helpers ----------
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const fold = s => s.toLocaleLowerCase('ko');
+const vnum = v => v.split('.').map(Number);
+const vcmp = (a, b) => { const [x, y] = [vnum(a), vnum(b)]; return x[0] - y[0] || x[1] - y[1]; };
+const fmtSize = b => !b ? '' : b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1e6)) + ' MB';
+function fmtDate(iso) {
+  const d = iso ? new Date(iso) : null;
+  if (!d || isNaN(d)) return '';
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function consecutive(a, b) {
+  const [x, y] = [vnum(a), vnum(b)];
+  if (x[0] === y[0]) return y[1] === x[1] + 1;
+  return y[0] === x[0] + 1 && y[1] === 0 && (LAST_MINOR[x[0]] === undefined || x[1] === LAST_MINOR[x[0]]);
+}
+// ["4.19", …, "5.8"] -> "4.19–5.8"; gaps become "5.0–5.3, 5.6".
+function versionRange(vs) {
+  const runs = [];
+  for (const v of vs) {
+    const last = runs[runs.length - 1];
+    if (last && consecutive(last[1], v)) last[1] = v; else runs.push([v, v]);
+  }
+  return runs.map(([a, b]) => a === b ? a : a + '–' + b).join(', ');
+}
+const maxV = it => it.engine_versions[it.engine_versions.length - 1] || '';
+const LIST_FIELDS = ['tags', 'engine_versions', 'asset_formats', 'user_tags', 'style_tags', 'feature_tags', 'target_platforms', 'collections'];
+function norm(raw, key) {
+  const it = Object.assign({}, raw);
+  for (const f of LIST_FIELDS) it[f] = Array.isArray(it[f]) ? it[f].map(String) : [];
+  for (const f of ['title', 'publisher', 'enrich_note', 'category', 'listing_id', 'listing_url', 'thumbnail_url', 'local_path', 'listing_type', 'distribution_method'])
+    it[f] = it[f] == null ? '' : String(it[f]);
+  it.engine_versions = it.engine_versions.filter(v => /^\d+\.\d+$/.test(v)).sort(vcmp);
+  it.cache_size_bytes = +it.cache_size_bytes || 0;
+  // catalogs written before `enriched_at` existed: Fab-only fields mean the item was enriched
+  it.enriched_at = raw.enriched_at !== undefined ? String(raw.enriched_at || '')
+    : it.listing_type || it.distribution_method || it.style_tags.length ? 'unknown' : '';
+  it._key = it.listing_id || key;
+  return it;
+}
+async function api(path, body) {
+  const opts = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
+  let res;
+  try { res = await fetch(path, opts); } catch (e) { throw new Error('서버에 연결하지 못했습니다'); }
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* handled below */ }
+  if (!res.ok) { const e = new Error((data && data.error) || `HTTP ${res.status}`); e.code = data && data.code; e.status = res.status; throw e; }
+  if (!data) throw new Error('응답이 JSON이 아닙니다');
+  return data;
+}
+
+// ---------- state (mirrored in the URL hash) ----------
+let catalog = null, loadError = '';
+let run = null;              // the current/last sync run, see sync()
+let detailsOpen = false;     // failure list in the banner, kept open across re-renders
+let rawOpen = false;         // its raw server text, likewise
+let refusedOpen = false;     // the orange list of products Fab refused, likewise
+const cardOk = new Set();    // item keys just filled by '직접 가져오기'
+let draft = '';              // text typed into the open tag input, kept across re-renders
+const syncing = () => !!(run && run.active);
+const open = new Set();      // facets expanded past FOLD
+// facet sections the user opened (all start folded); remembered in this browser, works without storage too
+const SEC_STORE = 'fab-viewer.open-sections';
+const secOpen = new Set((() => { try { return JSON.parse(localStorage.getItem(SEC_STORE)) || []; } catch (e) { return []; } })());
+function saveSecs() { try { localStorage.setItem(SEC_STORE, JSON.stringify([...secOpen])); } catch (e) { /* per-visit only */ } }
+const folderMsg = new Map();  // item key -> {ok, text} after '폴더 열기'
+const folderBusy = new Set();
+const pending = new Set();   // item keys with a tag save in flight
+const cardErr = new Map();   // item key -> last tag error
+let editing = null;          // item key whose tag input is open
+let refocus = null;          // selector to focus after the next render
+let state = {};
+function readHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  state = {c: p.get('col') || '', v: p.get('v') || '', q: p.get('q') || '', sort: SORTS[p.get('sort')] ? p.get('sort') : 'name', sel: {}};
+  for (const f of FACETS) state.sel[f.key] = p.getAll(f.key);
+}
+function writeHash() {
+  const p = new URLSearchParams();
+  if (state.c) p.set('col', state.c);  // the 모음집 being viewed ('c' is the 카테고리 facet)
+  if (state.v) p.set('v', state.v);
+  if (state.q) p.set('q', state.q);
+  if (state.sort !== 'name') p.set('sort', state.sort);
+  for (const f of FACETS) for (const v of state.sel[f.key]) p.append(f.key, v);
+  const h = p.toString();
+  history.replaceState(null, '', h ? '#' + h : location.pathname + location.search);
+}
+function update(fn) { fn(); writeHash(); render(); }
+function toggle(key, val) {
+  update(() => { const s = state.sel[key]; state.sel[key] = s.includes(val) ? s.filter(x => x !== val) : s.concat(val); });
+}
+const anyFilter = () => state.v || state.q || FACETS.some(f => eff(f.key).length);
+
+// ---------- filtering ----------
+const items = () => catalog ? catalog.items : [];
+function passes(it, skip, skipVersion) {
+  if (state.c && !it.collections.includes(state.c)) return false;  // viewing one 모음집: everything else works inside it
+  if (state.q && !fold(it.title).includes(fold(state.q))) return false;
+  if (!skipVersion && state.v && !it.engine_versions.includes(state.v)) return false;
+  for (const f of FACETS) {
+    const sel = eff(f.key);
+    if (f.key !== skip && sel.length && !f.get(it).some(v => sel.includes(v))) return false;
+  }
+  return !inInstalled() || !!it.local_path;
+}
+function sorted(list) {
+  const byName = (a, b) => a.title.localeCompare(b.title, 'ko');
+  const cmp = {
+    name: byName,
+    size: (a, b) => (!!b.local_path - !!a.local_path) || b.cache_size_bytes - a.cache_size_bytes || byName(a, b),
+    installed: (a, b) => b.cache_size_bytes - a.cache_size_bytes || byName(a, b),
+    version: (a, b) => (!!b.engine_versions.length - !!a.engine_versions.length) ||
+      (a.engine_versions.length && vcmp(maxV(b), maxV(a))) || byName(a, b),
+  }[state.sort];
+  return list.slice().sort(cmp);
+}
+function counts(f) {
+  const m = new Map();
+  for (const it of items()) if (passes(it, f.key)) for (const v of f.get(it)) m.set(v, (m.get(v) || 0) + 1);
+  for (const v of eff(f.key)) if (!m.has(v)) m.set(v, 0);
+  if (f.key === 'st' && inInstalled()) for (const v of INSTALL_VALS) m.delete(v);
+  return [...m].sort((a, b) => (a[0] === NONE) - (b[0] === NONE) || b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), 'ko'));
+}
+const hasRealValue = f => items().some(it => f.get(it).some(v => v !== NONE));
+
+// ---------- rendering ----------
+// Re-rendering replaces the buttons, so remember which one had focus and put focus back on its twin.
+function selectorFor(el) {
+  if (el && el.classList && el.classList.contains('tag-input')) return `.tag-input[data-item="${CSS.escape(el.dataset.item)}"]`;
+  if (!el || !el.dataset || !el.dataset.act) return null;
+  let sel = `[data-act="${el.dataset.act}"]`;
+  for (const a of ['key', 'val', 'item']) if (el.dataset[a] !== undefined) sel += `[data-${a}="${CSS.escape(el.dataset[a])}"]`;
+  const card = el.closest('[data-card]');
+  if (card) return `[data-card="${CSS.escape(card.dataset.card)}"] ${sel}`;
+  const box = el.closest('#facets, #tabs, #ubar, #status, #list, #banner, #coll-sec, #cbar, #cpop, #coll');
+  return box ? `#${box.id} ${sel}` : null;
+}
+// Background refreshes (sync) keep the first visible card at the same spot on screen.
+function scrollAnchor() {
+  if (!window.scrollY) return null;
+  for (const c of document.querySelectorAll('[data-card]')) {
+    const r = c.getBoundingClientRect();
+    if (r.bottom > 0) return [c.dataset.card, r.top];
+  }
+  return null;
+}
+function render(keepScroll) {
+  const target = refocus || selectorFor(document.activeElement);
+  const anchor = keepScroll && scrollAnchor();
+  refocus = null;
+  // a 모음집 that no longer exists (deleted, renamed elsewhere, stale link) stops being viewed
+  if (catalog && state.c && !cqN && !colls().includes(state.c)) { state.c = ''; writeHash(); }
+  renderSummary(); renderBanner(); renderSide(); renderMain(); renderPop(); renderColl();
+  const input = document.querySelector('.tag-input');
+  if (input && input.value !== draft) input.value = draft;
+  const el = target && document.querySelector(target);
+  if (el && el !== document.activeElement) el.focus({preventScroll: !!anchor});
+  const c = anchor && document.querySelector(`[data-card="${CSS.escape(anchor[0])}"]`);
+  if (c) window.scrollBy(0, c.getBoundingClientRect().top - anchor[1]);
+  placePop();
+}
+// Skip DOM writes when nothing changed, so focus, open menus and hover survive a refresh.
+function setHTML(el, html) { if (el._html !== html) { el.innerHTML = html; el._html = html; } }
+// Reuse unchanged card nodes (their images stay loaded) and only swap the ones that changed.
+const tpl = document.createElement('template');
+function patchCards(grid, cards) {
+  const old = new Map([...grid.children].map(el => [el.dataset.card, el]));
+  cards.forEach(([key, html], i) => {
+    let el = old.get(key);
+    if (el && el._html === html) old.delete(key);
+    else { tpl.innerHTML = html; el = tpl.content.firstElementChild; el._html = html; }
+    const cur = grid.children[i];
+    if (cur !== el) grid.insertBefore(el, cur || null);
+  });
+  while (grid.children.length > cards.length) grid.lastElementChild.remove();
+}
+// One line of numbers, plus a folded "목록 기준" note. Internal values (sync_status, sync_notes) are never shown.
+let aboutOpen = false;
+const num = v => typeof v === 'number' && isFinite(v) ? v : null;
+function renderSummary() {
+  const s = (catalog && catalog.summary) || {};
+  const list = items();
+  const dl = list.filter(it => it.local_path);
+  const size = dl.reduce((a, it) => a + it.cache_size_bytes, 0);
+  const parts = [];
+  if (catalog) {
+    parts.push(`<span>전체 <b>${list.length}</b>개</span>`);
+    parts.push(`<span>설치됨 ${num(s.downloaded) ?? dl.length}개 · <b>${fmtSize(size) || '0 GB'}</b></span>`);
+    parts.push(`<span>마지막 동기화 ${fmtDate(s.synced_at) || '없음'}</span>`);
+    const pend = list.filter(unenriched).length;
+    const ref = list.filter(it => it.enrich_note).length;
+    if (ref) parts.push(`<button class="refused-link" type="button" data-act="show-refused" title="이 제품만 보기">Fab 공개 정보 없음 <b>${ref}</b>개</button>`);
+    if (pend && !syncing()) parts.push(`<span class="pend">Fab 정보 받기 전 <b>${pend}</b>개 — <b>동기화</b>로 이어 받기</span>`);
+    if (s.synced_at) {
+      const fab = num(s.fab_products), legacy = num(s.legacy_excluded);
+      const about = [fab !== null && `에픽 런처에서 Fab 제품 <b>${fab}</b>개를 가져왔습니다.`,
+        legacy && `Fab 식별자가 없는 옛 Marketplace 전용 항목 <b>${legacy}</b>개는 목록에서 빠졌습니다.`,
+        '이 목록은 이 PC의 에픽 런처에 저장된 정보 기준이라, 계정의 전체 라이브러리와 다를 수 있습니다.'].filter(Boolean);
+      parts.push(`<details class="about" id="about"${aboutOpen ? ' open' : ''}><summary>목록 기준</summary><p>${about.join(' ')}</p></details>`);
+    }
+  }
+  setHTML($('summary'), parts.join(''));
+  const b = $('sync');
+  b.disabled = !!(run && run.stopReq && run.active);
+  b.classList.toggle('stop', syncing());
+  setHTML(b, !syncing() ? '동기화' : run.stopReq ? '<span class="spin" aria-hidden="true"></span>멈추는 중…' : '■ 중지');
+}
+// progress counted from the catalog itself: items with a Fab id, and how many of them have Fab info
+function progress() {
+  const ids = items().filter(it => it.listing_id);
+  const done = ids.filter(it => it.enriched_at).length;
+  return {done, total: ids.length, left: ids.length - done};
+}
+function failures() {
+  const title = id => (items().find(it => it.listing_id === id) || {}).title;
+  // an item that failed in one request and got its Fab info in a later one is no longer a failure
+  const byId = id => items().find(x => x.listing_id === id);
+  return [...run.errors.values()].filter(e => { const it = byId(e.id); return !it || (it.enriched_at === e.at && !it.enrich_note); })
+    .map(e => { const it = byId(e.id) || {}, name = e.title || title(e.id) || e.id || '알 수 없는 항목';
+      return {text: name + (it.enrich_note || e.reason ? ': ' + (it.enrich_note ? noteKo(it.enrich_note) : reasonKo(e.reason)) : ''),
+        raw: name + ': ' + [e.reason, it.enrich_note].filter(Boolean).join(' — ')}; });
+}
+// Products Fab refused to describe without a login (enrich_note): orange, kept after the sync and on later visits.
+function refusedHTML() {
+  if (syncing()) return '';
+  const list = items().filter(it => it.enrich_note && it.listing_id).sort((a, b) => a.title.localeCompare(b.title, 'ko'));
+  if (!list.length) return '';
+  const row = it => `<li>${esc(it.title || it.listing_id)} <span class="why">— ${esc(noteKo(it.enrich_note))}</span>` +
+    `<button class="manual-btn" type="button" data-act="manual" data-item="${esc(it._key)}">직접 가져오기</button></li>`;
+  const down = list.filter(gone), other = list.filter(it => !gone(it));
+  const group = (cls, head, rows) => rows.length ? `<h3 class="${cls}">${head} ${rows.length}개</h3><ul>${rows.map(row).join('')}</ul>` : '';
+  return `<div class="banner refused" role="status"><div class="msg"><details id="refused"${refusedOpen ? ' open' : ''}>` +
+    `<summary><b>Fab이 공개 정보를 주지 않은 제품 ${list.length}개</b> — 다시 동기화해도 받을 수 없습니다. 원하면 로그인한 내 브라우저에서 직접 가져올 수 있습니다.</summary>` +
+    group('g-other', '로그인 없이는 정보를 주지 않는 제품', other) + group('g-gone', 'Fab에서 공개 목록이 내려간 제품', down) +
+    '</details></div></div>';
+}
+function renderBanner() {
+  const ref = refusedHTML();
+  if (!run) { setHTML($('banner'), ref); return; }
+  const {done, total, left} = progress();
+  const fails = failures();
+  const tally = `새로 추가 <b>${run.added}</b>개 · Fab 정보 받음 <b>${run.succeeded}</b>개 · 실패 <b>${fails.length}</b>개` +
+    (fails.length ? ' (네트워크·서버 문제 등 일시적인 것은 다시 동기화하면 재시도합니다)' : '');
+  const failList = fails.length ? `<details${detailsOpen ? ' open' : ''}><summary>실패한 항목 ${fails.length}개 보기</summary><ul>` +
+    fails.map(f => `<li>${esc(f.text)}</li>`).join('') + '</ul>' +
+    `<details class="raw"${rawOpen ? ' open' : ''}><summary>서버가 보낸 원문 보기</summary><ul>${fails.map(f => `<li><code>${esc(f.raw)}</code></li>`).join('')}</ul></details></details>` : '';
+  const close = '<button class="close" type="button" data-act="close-banner">닫기</button>';
+  let cls = '', role = 'status', head;
+  if (run.active && !run.calls) head = '<span class="spin" aria-hidden="true"></span> 런처에서 보유 목록을 읽는 중…';
+  else if (run.active) head = `<span class="spin" aria-hidden="true"></span> Fab 정보 받는 중 <b>${done} / ${total}</b>` +
+    (run.stopReq ? ' — 지금 요청이 끝나면 멈춥니다' : ' — 받는 동안에도 목록을 그대로 쓸 수 있습니다') +
+    `<progress max="${total}" value="${done}" aria-label="Fab 정보 받은 항목"></progress>`;
+  else if (run.end === 'done') head = '동기화 완료';
+  else if (run.end === 'paused') { cls = 'warn'; head = `중지했습니다 — ${done} / ${total}개까지 받았습니다. <b>동기화</b>를 다시 누르면 남은 ${left}개부터 이어 받습니다.`; }
+  else if (run.end === 'stuck') { cls = 'warn'; head = `더 받을 수 있는 항목이 없어 멈췄습니다 — ${left}개는 Fab 정보를 받지 못했습니다.`; }
+  else if (run.end === 'stopped') { cls = 'error'; role = 'alert'; head = `${esc(stopKo(run.stopped))}<br>남은 ${left}개는 잠시 뒤 <b>동기화</b>를 다시 눌러 이어 받을 수 있습니다.`; }
+  else { cls = 'error'; role = 'alert'; head = `동기화 요청이 실패해 멈췄습니다: ${esc(run.error)}<br>뷰어를 띄운 터미널(<code>catalog.py view</code>)이 실행 중인지 확인하세요.` +
+    (run.calls ? ` 다시 누르면 남은 ${left}개부터 이어 받습니다.` : ''); }
+  const body = run.active && !run.calls ? '' : `<div>${tally}</div>${failList}`;
+  setHTML($('banner'), `<div class="banner ${cls}" role="${role}"><div class="msg">${head}${body}</div>${run.active ? '' : close}</div>` + ref);
+}
+function renderSide() {
+  const n = FACETS.reduce((a, f) => a + eff(f.key).length, 0) + (state.v ? 1 : 0) + (state.q ? 1 : 0);
+  $('side-toggle').innerHTML = `<span>${state.c ? '모음집 ' + esc(state.c) + ' · ' : ''}필터${n ? ' · ' + n + '개 적용' : ''}</span><span aria-hidden="true">${$('aside').classList.contains('open') ? '▲' : '▼'}</span>`;
+  if (document.activeElement !== $('q')) $('q').value = state.q;
+  // engine versions present in the catalog, newest first, counted against the other filters
+  const vc = new Map();
+  for (const it of items()) if (passes(it, null, true)) for (const v of it.engine_versions) vc.set(v, (vc.get(v) || 0) + 1);
+  const all = [...new Set(items().flatMap(it => it.engine_versions))].sort(vcmp).reverse();
+  if (state.v && !all.includes(state.v)) all.unshift(state.v);
+  setHTML($('ver'), '<option value="">선택 안 함 (모든 버전)</option>' +
+    all.map(v => `<option value="${esc(v)}"${v === state.v ? ' selected' : ''}>UE ${esc(v)} (${vc.get(v) || 0})</option>`).join(''));
+  $('ver').disabled = !all.length;
+  $('ver-sec').hidden = $('clear-all').hidden = $('coll-sec').hidden = !items().length;
+  // 모음집: the user's own folders, in their order; one click shows only that folder's assets, another click lets go
+  const cl = colls();
+  setHTML($('coll-sec'), '<div class="coll-h"><h2 id="coll-h">모음집</h2>' +
+    (cl.length ? '<button class="linkbtn" type="button" data-act="c-manage" title="이름 바꾸기·순서·삭제">관리</button>' : '') + '</div>' +
+    (cl.length ? `<div role="group" aria-labelledby="coll-h">${cl.map(c => `<button class="row coll" type="button" aria-pressed="${state.c === c}" data-act="c-view" data-val="${esc(c)}"` +
+      ` title="${state.c === c ? '다시 누르면 모든 에셋을 봅니다' : '이 모음집에 담긴 에셋만 보기'}">${ICON_DIR}<span class="name">${esc(c)}</span><span class="n">${collCount(c)}</span></button>`).join('')}</div>`
+      : '<p class="hint">에셋을 이름 붙인 묶음에 담아 두고 그 묶음만 모아 볼 수 있습니다. 파일은 옮기지 않습니다. 아래 버튼이나 카드의 ‘모음집에 담기’에서 만드세요.</p>') +
+    '<button class="coll-add" type="button" data-act="c-new">+ 새 모음집</button>');
+
+  const secs = FACETS.filter(hasRealValue).map(f => {
+    const sel = eff(f.key);
+    const rows = counts(f).filter(([v, c]) => c || sel.includes(v));
+    const fixed = f.key === 'st' && inInstalled();
+    if (!rows.length && !fixed) return '';  // nothing reachable under the other filters
+    const name = v => v === NONE ? f.none : f.label(v);
+    const isOpen = secOpen.has(f.key);
+    // folded headers still say how many values there are and what is picked
+    const pick = !sel.length ? '' : sel.length <= 2 ? sel.map(name).join(', ') : `${sel.length}개 선택`;
+    const head = `<h2><button class="sec-head" type="button" data-act="sec" data-key="${f.key}" aria-expanded="${isOpen}" aria-controls="sec-${f.key}">` +
+      `<span class="t">${esc(f.title)}</span><span class="pick">${pick ? esc(pick) : ''}</span>` +
+      `<span class="cnt" aria-label="값 ${rows.length}개">${rows.length}</span></button></h2>`;
+    if (!isOpen) return `<section class="fsec${sel.length ? ' has-sel' : ''}">${head}</section>`;
+    const shown = open.has(f.key) ? rows : rows.filter(([v], i) => i < FOLD || sel.includes(v));
+    const btn = rows.length > FOLD ? `<button class="more" type="button" data-act="more" data-key="${f.key}">${open.has(f.key) ? '접기' : `더 보기 (${rows.length - shown.length}개)`}</button>` : '';
+    return `<section class="fsec${sel.length ? ' has-sel' : ''}">${head}<div id="sec-${f.key}">` +
+      (fixed ? '<p class="hint">설치 여부는 ‘설치됨’ 탭이 정합니다 (설치된 것만 보는 중)</p>' : '') + shown.map(([v, c]) =>
+      `<button class="row${v === NONE ? ' none' : ''}" type="button" aria-pressed="${sel.includes(v)}" data-act="toggle" data-key="${f.key}" data-val="${esc(v)}">` +
+      `<span class="name">${f.key === 'p' && v !== NONE ? pubHTML(v) : esc(name(v))}</span><span class="n">${c}</span></button>`).join('') + btn + '</div></section>';
+  }).filter(Boolean);
+  const keys = FACETS.filter(hasRealValue).map(f => f.key), allOpen = keys.every(k => secOpen.has(k));
+  setHTML($('facets'), !secs.length ? '' : '<div class="sec-tools">' +
+    `<button type="button" data-act="sec-all" data-key="open"${allOpen ? ' disabled' : ''}>모두 펼치기</button>` +
+    `<button type="button" data-act="sec-all" data-key="close"${secOpen.size ? '' : ' disabled'}>모두 접기</button></div>` + secs.join(''));
+  const tags = new Map();
+  for (const it of items()) for (const t of it.user_tags) tags.set(t, (tags.get(t) || 0) + 1);
+  setHTML($('tag-suggest'), [...tags].sort((a, b) => b[1] - a[1]).map(([t]) => `<option value="${esc(t)}">`).join(''));
+}
+function activeChips() {
+  const out = [];
+  if (state.v) out.push(['UE ' + state.v, 'v', '']);
+  if (state.q) out.push(['"' + state.q + '" 검색', 'q', '']);
+  for (const f of FACETS) for (const v of eff(f.key))
+    out.push([v !== NONE ? f.title + ': ' + f.label(v) : f.none.startsWith(f.title) ? f.none : f.title + ': ' + f.none, f.key, v]);
+  return out.map(([label, key, val]) => `<button class="fchip" type="button" data-act="unset" data-key="${key}" data-val="${esc(val)}" aria-label="${esc(label)} 필터 풀기">${esc(label)}</button>`).join('');
+}
+function renderMain() {
+  setHTML($('tabs'), Object.entries(SORTS).map(([k, [label]]) =>
+    `<button class="tab" type="button" aria-pressed="${state.sort === k}" data-act="sort" data-key="${k}">${label}</button>`).join(''));
+  if (inInstalled()) {
+    const inst = items().filter(it => it.local_path), shown = items().filter(it => passes(it));
+    const sum = l => fmtSize(l.reduce((a, it) => a + it.cache_size_bytes, 0)) || '0 GB';
+    $('sortnote').textContent = `이 PC에 설치된 에셋 ${inst.length}개 · ${sum(inst)}` +
+      (anyFilter() || state.c ? ` — 지금 조건에 맞는 것 ${shown.length}개 · ${sum(shown)}` : '') + ' (용량 큰 순)';
+  } else $('sortnote').textContent = SORTS[state.sort][1];
+  // which 모음집 is being viewed, right above the tabs
+  setHTML($('cbar'), !state.c || !catalog || loadError ? '' : `<div class="cbar" role="region" aria-label="보고 있는 모음집">${ICON_IN}` +
+    `<span>모음집</span><b>${esc(state.c)}</b><span>담긴 에셋 ${collCount(state.c)}개</span><span class="c-acts">` +
+    '<button class="act" type="button" data-act="c-manage">모음집 관리</button>' +
+    '<button class="act" type="button" data-act="c-exit">모음집 보기 끝내기</button></span></div>');
+  setHTML($('ubar'), catalog && !loadError ? ubarHTML() : '');
+  $('list').classList.toggle('picking', uSel.size > 0);
+  if (loadError) {
+    setHTML($('status'), '');
+    setHTML($('list'), `<div class="empty" role="alert"><h2>카탈로그를 불러오지 못했습니다</h2><p>${esc(loadError)}</p>` +
+      (location.protocol === 'file:' ? '<p>이 화면은 파일로 열면 동작하지 않습니다. <code>python catalog.py view</code>로 여세요.</p>'
+        : '<p>뷰어를 띄운 터미널(<code>catalog.py view</code>)이 아직 실행 중인지 확인하세요.</p>') +
+      '<button class="sync" type="button" data-act="reload">다시 시도</button></div>');
+    return;
+  }
+  if (!catalog) { setHTML($('list'), '<div class="empty">불러오는 중…</div>'); return; }
+  if (!items().length) {
+    setHTML($('status'), '');
+    setHTML($('list'), '<div class="empty"><h2>카탈로그가 비어 있습니다</h2><p>위쪽 <b>동기화</b>를 누르면 에픽 런처에 저장된 보유 목록을 가져오고 Fab 공개 정보로 보강합니다.</p>' +
+      `<button class="sync" type="button" data-act="sync"${syncing() ? ' disabled' : ''}>지금 동기화</button></div>`);
+    return;
+  }
+  const list = sorted(items().filter(it => passes(it)));
+  // items hidden only because they carry no version list: not-yet-fetched vs. genuinely without one
+  const hid = state.v ? items().filter(it => !it.engine_versions.length && passes(it, null, true)) : [];
+  const hidPend = hid.filter(unenriched).length, hidNote = hid.filter(it => it.enrich_note).length, hidNone = hid.length - hidPend - hidNote;
+  const hidden = [hidNone && `버전 정보가 없는 ${hidNone}개`, hidPend && `아직 Fab 정보를 받지 않은 ${hidPend}개`,
+    hidNote && `Fab 공개 정보가 없는 ${hidNote}개`].filter(Boolean);
+  setHTML($('status'), `<span class="count">${list.length}개 표시</span>` + activeChips() +
+    (anyFilter() ? '<button class="linkbtn" type="button" data-act="clear">필터 모두 지우기</button>' : '') +
+    (hidden.length ? `<span class="hidden-note">${hidden.join(', ')}는 숨겨졌습니다</span>` : ''));
+  if (!list.length && state.c && !collCount(state.c)) {
+    setHTML($('list'), `<div class="empty"><h2>‘${esc(state.c)}’ 모음집이 비어 있습니다</h2><p>카드의 <b>모음집에 담기</b>를 누르거나, 카드 모서리의 선택 칸으로 여러 개를 고른 뒤 선택 막대의 <b>모음집에 담기</b>로 담으세요.</p>` +
+      '<button class="sync" type="button" data-act="c-exit">모든 에셋 보기</button></div>');
+    return;
+  }
+  if (!list.length && state.c && inInstalled() && !items().some(it => it.local_path && it.collections.includes(state.c))) {
+    setHTML($('list'), `<div class="empty"><h2>‘${esc(state.c)}’ 모음집에는 이 PC에 설치된 에셋이 없습니다</h2><p>다른 정렬 탭에서 이 모음집의 에셋을 모두 볼 수 있습니다.</p></div>`);
+    return;
+  }
+  if (!list.length && inInstalled() && !items().some(it => it.local_path)) {
+    setHTML($('list'), '<div class="empty"><h2>이 PC에 설치된 에셋이 없습니다</h2><p>에픽 런처에서 설치한 뒤 <b>동기화</b>하면 여기에 모입니다.</p></div>');
+    return;
+  }
+  if (!list.length) {
+    setHTML($('list'), '<div class="empty"><h2>조건에 맞는 제품이 없습니다</h2><p>걸린 필터를 몇 개 풀어 보세요.</p><button class="sync" type="button" data-act="clear">필터 모두 지우기</button></div>');
+    return;
+  }
+  setHTML($('list'), '<div class="grid"></div>');
+  patchCards($('list').firstElementChild, list.map(it => [it._key, cardHTML(it)]));
+}
+// no thumbnail: the title's first letter on a quiet tint derived from the title
+function placeholder(title) {
+  const ch = ((title || '').match(/[\p{L}\p{N}]/u) || ['?'])[0].toLocaleUpperCase();
+  let h = 0;
+  for (const c of title || '') h = (h * 31 + c.codePointAt(0)) % 360;
+  return `<div class="thumb missing" style="--h:${h}" aria-hidden="true"><span>${esc(ch)}</span></div>`;
+}
+function cardHTML(it) {
+  const k = esc(it._key), canEdit = !!it.listing_id, busy = pending.has(it._key);
+  const chip = (cls, key, v) => `<button class="chip ${cls}${state.sel[key].includes(v) ? ' on' : ''}" type="button" data-act="toggle" data-key="${key}" data-val="${esc(v)}" title="이 값으로 거르기">${esc(tagLabel(v))}</button>`;
+  const tags = it.style_tags.map(v => chip('style', 's', v)).concat(it.feature_tags.map(v => chip('feat', 'f', v)));
+  const utags = it.user_tags.map(t => `<span class="utag${busy ? ' pending' : ''}"><button type="button" data-act="toggle" data-key="u" data-val="${esc(t)}" title="이 태그로 거르기">${esc(t)}</button>` +
+    (canEdit ? `<button class="x" type="button" data-act="tag-rm" data-item="${k}" data-val="${esc(t)}" aria-label="${esc(t)} 태그 빼기"${busy ? ' disabled' : ''}>✕</button>` : '') + '</span>');
+  const adder = !canEdit ? '' : editing === it._key
+    ? `<input class="tag-input" data-item="${k}" list="tag-suggest" placeholder="태그 입력 후 Enter" aria-label="${esc(it.title)}에 붙일 내 태그" maxlength="100">`
+    : `<button class="tag-add" type="button" data-act="tag-add" data-item="${k}"${busy ? ' disabled' : ''}>+ 내 태그</button>`;
+  const meta = [KIND[it.listing_type] || it.listing_type, DIST[it.distribution_method] || it.distribution_method,
+    CATEGORY_KO[it.category] || it.category].filter(Boolean).map(esc).join(' · ');
+  const thumb = it.thumbnail_url
+    ? `<img class="thumb" src="${esc(it.thumbnail_url)}" alt="" loading="lazy" decoding="async">`
+    : placeholder(it.title);
+  const err = cardErr.get(it._key), pend = unenriched(it);
+  const launch = it.local_path
+    ? '<a class="act" href="com.epicgames.launcher://ue/library" title="에픽 런처의 Unreal Engine 라이브러리 탭을 엽니다. 이 에셋 화면으로 바로 가지는 않습니다.">런처 라이브러리 열기</a>'
+    : '<a class="act" href="com.epicgames.launcher://ue/library" title="에픽 런처의 Unreal Engine 라이브러리 탭을 엽니다. 이 에셋 화면으로 바로 가지는 않으니, 라이브러리에서 이 에셋을 찾아 설치하세요.">런처에서 설치하기</a>';
+  const fm = folderMsg.get(it._key);
+  const uDis = unBusy() ? ' disabled' : '', picked = uSel.has(it._key);
+  const now = unBusy() && un.targets[un.i].key === it._key;
+  const pick = `<label class="pickbox"><input class="u-pick" type="checkbox" data-act="pick" data-item="${k}" aria-label="${esc(it.title || '(제목 없음)')} 선택"${picked ? ' checked' : ''}${uDis}></label>`;
+  // 모음집: one button shows where the asset is kept and opens the checklist (apart from the yellow 내 태그 chips)
+  const cs = colls().filter(c => it.collections.includes(c));
+  const cbtn = !it.listing_id
+    ? `<button class="cbtn" type="button" disabled title="Fab 식별자가 없는 옛 항목이라 모음집에 담을 수 없습니다">${ICON_DIR}<span>모음집에 담기</span></button>`
+    : `<button class="cbtn${cs.length ? ' in' : ''}" type="button" data-act="c-pop" data-item="${k}" aria-haspopup="dialog" aria-expanded="false"` +
+      (cs.length ? ` title="${esc('담긴 모음집: ' + cs.join(', '))}" aria-label="${esc('모음집에 담기 — 담긴 모음집: ' + cs.join(', '))}">${ICON_IN}<span>${esc(cs.length > 1 ? `${cs[0]} 외 ${cs.length - 1}` : cs[0])}</span>`
+        : ` title="이 에셋을 모음집에 담습니다">${ICON_DIR}<span>모음집에 담기</span>`) + '</button>';
+  const inst = inInstalled() && it.local_path ? `<div class="inst">` +
+      `<span class="path" title="${esc(it.local_path)}">${pathHTML(it.local_path)}</span>` +
+      (it.cache_size_bytes ? `<span class="size">${fmtSize(it.cache_size_bytes)}</span>` : '') +
+      `<button class="act" type="button" data-act="open-folder" data-item="${k}" title="이 폴더를 Windows 탐색기로 엽니다"${folderBusy.has(it._key) ? ' disabled' : ''}>폴더 열기</button>` +
+      `<button class="act danger" type="button" data-act="u-one" data-item="${k}" title="이 PC에서 이 에셋의 설치 폴더를 지웁니다 (확인 창이 먼저 열립니다)"${uDis}>제거</button></div>` +
+      (now ? '<p class="inst-msg" role="status">제거하는 중…</p>' : '') +
+      (fm ? `<p class="inst-msg ${fm.ok ? 'good' : 'err'}" role="${fm.ok ? 'status' : 'alert'}">${esc(fm.text)}</p>` : '') : '';
+  return `<article class="card${picked ? ' picked' : ''}" data-card="${k}">${pick}${thumb}<div class="body">` +
+    `<div class="head"><h3 title="${esc(it.title)}">${esc(it.title || '(제목 없음)')}</h3>` +
+    (it.engine_versions.length ? `<span class="ver" title="지원 엔진 버전: ${esc(it.engine_versions.join(', '))}">UE ${esc(versionRange(it.engine_versions))}</span>`
+      : `<span class="ver none">${pend ? '버전 정보 받기 전' : '버전 정보 없음'}</span>`) + '</div>' +
+    `<div class="by">제작자: ${it.publisher ? pubHTML(it.publisher) : '알 수 없음'}</div>` +
+    (tags.length ? `<div class="chips">${tags.join('')}</div>` : '') +
+    (pend ? '<p class="pend-note"><b>Fab 정보 받기 전</b> · 스타일·종류는 동기화하면 채워집니다</p>'
+      : it.enrich_note ? `<p class="pend-note nopub"><b>${gone(it) ? 'Fab에서 내려간 제품' : 'Fab 공개 정보 없음'}</b> · ${esc(noteKo(it.enrich_note))}` +
+        `<button class="manual-btn" type="button" data-act="manual" data-item="${k}">직접 가져오기</button></p>`
+      : cardOk.has(it._key) ? '<p class="ok-note">✓ Fab 정보를 직접 가져왔습니다</p>'
+      : !it.listing_id ? '<p class="pend-note legacy"><b>옛 Marketplace 항목</b> · Fab 식별자가 없어 Fab 정보·내 태그·모음집을 쓸 수 없습니다</p>' : '') +
+    `<div class="chips">${utags.join('')}${canEdit ? adder : ''}${cbtn}</div>` +
+    (err ? `<p class="err" role="alert">${esc(err)}</p>` : '') + inst +
+    `<div class="aux">` +
+    (it.local_path ? `<span class="pill dl">✓ 설치됨${it.cache_size_bytes && !inst ? ' ' + fmtSize(it.cache_size_bytes) : ''}</span>` : '<span class="pill nodl">설치 안 됨</span>') +
+    (meta ? `<span>${meta}</span>` : '') +
+    '<span class="acts">' +
+    (it.listing_id ? `<a class="act${gone(it) ? ' maybe-gone' : ''}" href="${esc(it.listing_url || 'https://www.fab.com/listings/' + it.listing_id)}" target="_blank" rel="noopener"` +
+      (gone(it) ? ' title="Fab에서 공개 목록이 내려간 제품이라 열어도 없는 페이지일 수 있습니다" aria-label="Fab 페이지 열기 (목록이 내려가 없는 페이지일 수 있음)"' : '') + '>Fab 페이지 열기</a>'
+      : '<a class="act" aria-disabled="true" title="Fab 식별자가 없는 옛 Marketplace 항목이라 Fab 페이지를 찾을 수 없습니다">Fab 페이지 열기</a>') +
+    launch + '</span></div></div></article>';
+}
+
+// ---------- tags ----------
+const byKey = key => items().find(it => it._key === key);
+function applyTags(list, add, remove) {
+  const m = new Map(list.map(t => [fold(t), t]));
+  for (const t of add) m.set(fold(t), t);
+  for (const t of remove) m.delete(fold(t));
+  return [...m.values()].sort((a, b) => fold(a).localeCompare(fold(b)));
+}
+async function saveTags(key, add, remove) {
+  const it = byKey(key);
+  if (!it || !it.listing_id || pending.has(key)) return;
+  const before = it.user_tags.slice();
+  it.user_tags = applyTags(before, add, remove);
+  pending.add(key); cardErr.delete(key); render();
+  let saved = null;
+  try {
+    const res = await api('/api/tags', {listing_id: it.listing_id, add, remove});
+    if (!res.item) throw new Error('응답에 항목이 없습니다');
+    saved = res.item;
+  } catch (e) {
+    cardErr.set(key, `태그를 저장하지 못해 원래대로 되돌렸습니다: ${e.message}`);
+  }
+  pending.delete(key);
+  // a sync refresh may have replaced the catalog meanwhile, so write into whatever object holds this key now
+  const cur = byKey(key);
+  if (cur) {
+    const keepC = cqN ? cur.collections : null;  // a 모음집 save for it may still be on its way
+    if (saved) Object.assign(cur, norm(saved, key), {_key: key}); else cur.user_tags = before;
+    if (keepC) cur.collections = keepC;
+  }
+  refocus = `[data-act="tag-add"][data-item="${CSS.escape(key)}"]`;
+  render(true);
+}
+
+// ---------- 모음집 (collections) ----------
+// Named folders the user keeps assets in; one asset can sit in several. Only a mark in the catalog: files never move.
+// POST /api/collections manages the folders, POST /api/collections/items puts assets in or takes them out.
+const DIR_PATH = '<path d="M1.75 3.25h4.1l1.5 1.6h6.9v8.4H1.75z"/>';
+const ICON_DIR = `<svg class="ico" viewBox="0 0 16 16" aria-hidden="true">${DIR_PATH}</svg>`;
+const ICON_IN = `<svg class="ico full" viewBox="0 0 16 16" aria-hidden="true">${DIR_PATH}</svg>`;
+const COLL_CODE_KO = {
+  invalid_name: '쓸 수 없는 이름입니다. 비어 있지 않은지, 너무 길지 않은지 확인하세요.',
+  exists: '같은 이름의 모음집이 이미 있습니다. 대소문자와 앞뒤 공백은 구분하지 않습니다.',
+  not_found: '이 모음집이 없습니다. 다른 곳에서 지워졌을 수 있어 목록을 새로 고칩니다.',
+  invalid_order: '그사이 모음집 목록이 바뀌어 순서를 저장하지 못했습니다. 목록을 새로 고칩니다.',
+  // not in the agreed contract, but the server may answer them
+  limit_reached: '모음집을 더 만들 수 없습니다(개수 한도). 쓰지 않는 모음집을 지운 뒤 다시 시도하세요.',
+  invalid_ids: '한 번에 담거나 뺄 수 있는 수를 넘었거나 식별자가 맞지 않습니다.',
+};
+const COLL_BATCH = 200;  // ids per request, so 'select all' on a big library goes out in parts
+const STALE = new Set(['not_found', 'invalid_order']);  // the screen is behind the catalog: reload it
+const collWhy = e => COLL_CODE_KO[e.code] ||
+  (e.message === '서버에 연결하지 못했습니다' ? '뷰어 서버에 연결하지 못했습니다. 뷰어를 띄운 터미널(catalog.py view)이 실행 중인지 확인하세요.'
+    : e.status === 404 ? '뷰어 서버가 모음집 기능을 모릅니다. catalog.py를 새 버전으로 바꾼 뒤 뷰어를 다시 띄우세요.'
+    : `서버가 거절했습니다 (${e.message})`);
+const colls = () => (catalog && catalog.collections) || [];
+const cleanColls = l => Array.isArray(l) ? [...new Set(l.map(String))] : [];
+const collCount = c => items().filter(it => it.collections.includes(c)).length;
+const sameName = (a, b) => fold(a.trim()) === fold(b.trim());
+let cp = null;      // open checklist: {keys, anchor (selector of the button that opened it), bulk, draft, msg, busy}
+let cm = null;      // open 모음집 관리 dialog: {ren, renDraft, renMsg, renBusy, del, newDraft, newMsg, newBusy, msg, opener}
+let cNote = null;   // last bulk result in the selection area: {text, bad, undo: {name, keys}}
+// Saves run one at a time in the order they were made; the screen changes first and goes back if the save fails.
+let cq = Promise.resolve(), cqN = 0, cStale = false;
+function cSave(path, body, {apply, undo, done} = {}) {
+  if (apply) { apply(); render(true); }
+  cqN++;
+  const p = cq.then(async () => {
+    let out;
+    try { const res = await api(path, body); cqN--; if (done) done(res, !cqN); out = {res}; }
+    catch (e) { cqN--; if (undo) undo(); if (STALE.has(e.code)) cStale = true; out = {err: e}; }
+    if (!cqN && cStale) { cStale = false; try { setCatalog(await api('/api/catalog')); } catch (e) { /* keep what is shown */ } }
+    return out;
+  });
+  cq = p.then(() => {}, () => {});
+  return p;
+}
+// server items (full records) back into the list, keeping tags or folders that still have a save on the way
+function putItems(list) {
+  for (const raw of list || []) {
+    const cur = raw && raw.listing_id && items().find(x => x.listing_id === raw.listing_id);
+    if (!cur) continue;
+    const tags = pending.has(cur._key) ? cur.user_tags : null;
+    Object.assign(cur, norm(raw, cur._key), {_key: cur._key});
+    if (tags) cur.user_tags = tags;
+  }
+}
+// put assets in a folder (add) or take them out; only the ones that change are sent
+async function collItems(name, keys, add) {
+  const its = keys.map(byKey).filter(it => it && it.listing_id && it.collections.includes(name) !== add);
+  const parts = [];
+  for (let i = 0; i < its.length; i += COLL_BATCH) {
+    const ks = its.slice(i, i + COLL_BATCH).map(it => it._key), ids = its.slice(i, i + COLL_BATCH).map(it => it.listing_id);
+    const flip = on => { for (const k of ks) { const it = byKey(k); if (!it) continue;
+      if (on && !it.collections.includes(name)) it.collections = it.collections.concat(name);
+      else if (!on) it.collections = it.collections.filter(c => c !== name); } };
+    parts.push(cSave('/api/collections/items', add ? {name, add: ids} : {name, remove: ids}, {
+      apply: () => flip(add), undo: () => flip(!add),
+      done: (res, last) => { if (last) { catalog.collections = cleanColls(res.collections); putItems(res.items); } }}));
+  }
+  return (await Promise.all(parts)).find(r => r.err) || {res: true};
+}
+function createColl(name) {
+  return cSave('/api/collections', {action: 'create', name}, {done: res => {
+    const made = cleanColls(res.collections).find(c => sameName(c, name)) || name.trim();
+    if (!colls().includes(made)) catalog.collections = colls().concat(made);
+  }}).then(r => r.err ? r : {name: colls().find(c => sameName(c, name)) || name.trim()});
+}
+function applyRename(old, neu) {
+  catalog.collections = colls().map(c => c === old ? neu : c);
+  for (const it of items()) if (it.collections.includes(old)) it.collections = it.collections.map(c => c === old ? neu : c);
+  if (state.c === old) { state.c = neu; writeHash(); }
+}
+function deleteColl(name) {
+  const at = colls().indexOf(name), members = items().filter(it => it.collections.includes(name)).map(it => it._key), viewing = state.c === name;
+  return cSave('/api/collections', {action: 'delete', name}, {
+    apply: () => {
+      catalog.collections = colls().filter(c => c !== name);
+      for (const it of items()) if (it.collections.includes(name)) it.collections = it.collections.filter(c => c !== name);
+      if (viewing) { state.c = ''; writeHash(); }
+    },
+    undo: () => {
+      const l = colls().slice(); l.splice(Math.min(at, l.length), 0, name); catalog.collections = l;
+      for (const k of members) { const it = byKey(k); if (it && !it.collections.includes(name)) it.collections = it.collections.concat(name); }
+      if (viewing && !state.c) { state.c = name; writeHash(); }
+    },
+    done: (res, last) => { if (last) catalog.collections = cleanColls(res.collections); }});
+}
+function moveColl(name, d) {
+  const before = colls().slice(), l = before.slice(), i = l.indexOf(name), j = i + d;
+  if (i < 0 || j < 0 || j >= l.length) return Promise.resolve({res: null});
+  [l[i], l[j]] = [l[j], l[i]];
+  return cSave('/api/collections', {action: 'reorder', names: l}, {
+    apply: () => { catalog.collections = l; },
+    undo: () => { if (colls().length === before.length && before.every(c => colls().includes(c))) catalog.collections = before; },
+    done: (res, last) => { if (last) catalog.collections = cleanColls(res.collections); }});
+}
+
+// the checklist that opens from a card's '모음집에 담기' (or the selection bar's): tick to put in, untick to take out
+function openPop(keys, anchor, bulk) {
+  if (cp && cp.anchor === anchor) { closePop(true); return; }  // the same button again closes it
+  const its = keys.map(byKey).filter(Boolean);
+  if (!its.length) return;
+  cp = {keys: its.map(it => it._key), anchor, bulk, draft: '', msg: '', busy: false};
+  refocus = colls().length && its.some(it => it.listing_id) ? '#cpop [data-act="c-check"]' : '#cpop [data-act="c-name"]';
+  render();
+}
+function closePop(back) {
+  if (!cp) return;
+  const a = document.querySelector(cp.anchor);
+  if (a) a.setAttribute('aria-expanded', 'false');
+  if (back) refocus = cp.anchor;
+  cp = null;
+  render();
+}
+function popHTML() {
+  const its = cp.keys.map(byKey).filter(Boolean), ok = its.filter(it => it.listing_id), old = its.length - ok.length;
+  const rows = colls().map(c => {
+    const n = ok.filter(it => it.collections.includes(c)).length;
+    return `<li><label><input type="checkbox" data-act="c-check" data-val="${esc(c)}"${!n ? '' : n === ok.length ? ' checked' : ' data-mixed=""'}${ok.length ? '' : ' disabled'}>` +
+      `<span class="name">${esc(c)}</span><span class="n" aria-label="담긴 에셋 ${collCount(c)}개">${collCount(c)}</span></label></li>`;
+  }).join('');
+  return `<h2 id="cp-title">${cp.bulk ? `선택한 ${its.length}개를 모음집에 담기` : `모음집에 담기 <span>— ${esc(its[0].title || '(제목 없음)')}</span>`}</h2>` +
+    (rows ? `<ul class="cp-list">${rows}</ul>` : '<p class="hint">아직 모음집이 없습니다. 이름을 정해 만들면 바로 담깁니다.</p>') +
+    (old ? `<p class="hint">Fab 식별자가 없는 옛 항목 ${old}개는 담을 수 없어 빠집니다.</p>` : '') +
+    `<div class="cp-new"><input class="c-input" type="text" data-act="c-name" placeholder="새 모음집 이름" aria-label="새 모음집 이름" autocomplete="off"${ok.length ? '' : ' disabled'}>` +
+    `<button class="act" type="button" data-act="c-make"${ok.length ? '' : ' disabled'}>${cp.busy ? '만드는 중…' : '만들어 담기'}</button></div>` +
+    (cp.msg ? `<p class="cmsg" role="alert">${esc(cp.msg)}</p>` : '') +
+    '<div class="cp-foot"><button class="act" type="button" data-act="c-pop-close">닫기</button></div>';
+}
+function renderPop() {
+  const pop = $('cpop');
+  if (cp && (!document.querySelector(cp.anchor) || !cp.keys.some(byKey))) cp = null;  // its button or assets left the screen
+  if (!cp) { if (!pop.hidden) { pop.hidden = true; setHTML(pop, ''); } return; }
+  const l = pop.querySelector('.cp-list'), top = l ? l.scrollTop : 0;
+  setHTML(pop, popHTML());
+  pop.hidden = false;
+  const l2 = pop.querySelector('.cp-list');
+  if (l2) l2.scrollTop = top;
+  for (const i of pop.querySelectorAll('[data-act="c-check"]')) { i.checked = i.hasAttribute('checked'); i.indeterminate = i.hasAttribute('data-mixed'); }
+  const ni = pop.querySelector('[data-act="c-name"]');
+  if (ni && ni.value !== cp.draft) ni.value = cp.draft;
+}
+// next to its button, below it when there is room, inside the window
+function placePop() {
+  const pop = $('cpop'), a = cp && document.querySelector(cp.anchor);
+  if (!a || pop.hidden) return;
+  a.setAttribute('aria-expanded', 'true');
+  const r = a.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight, vw = document.documentElement.clientWidth, vh = innerHeight;
+  let top = r.bottom + 4;
+  if (top + h > vh - 8 && r.top - 4 - h >= 8) top = r.top - 4 - h;
+  pop.style.left = Math.max(8, Math.min(r.right - w, vw - w - 8)) + 'px';
+  pop.style.top = Math.max(8, Math.min(top, vh - h - 8)) + 'px';
+}
+async function popCheck(name) {
+  if (!cp) return;
+  const ok = cp.keys.map(byKey).filter(it => it && it.listing_id);
+  const all = ok.every(it => it.collections.includes(name));  // all in: take out; otherwise put the rest in
+  cp.msg = '';
+  const r = await collItems(name, ok.map(it => it._key), !all);
+  if (r.err) failNote(`‘${name}’ ${all ? '빼기' : '담기'}를 저장하지 못해 원래대로 되돌렸습니다: ${collWhy(r.err)}`);
+  render(true);
+}
+async function popMake() {
+  if (!cp || cp.busy) return;
+  const name = cp.draft.trim();
+  if (!name) { cp.msg = '새 모음집 이름을 입력하세요.'; render(); return; }
+  cp.busy = true; cp.msg = ''; render();
+  const keys = cp.keys, r = await createColl(name);
+  if (cp) cp.busy = false;
+  if (r.err) { if (cp) cp.msg = collWhy(r.err); else failNote(`모음집을 만들지 못했습니다: ${collWhy(r.err)}`); render(true); return; }
+  if (cp) { cp.draft = ''; refocus = `#cpop [data-act="c-check"][data-val="${CSS.escape(r.name)}"]`; }
+  const r2 = await collItems(r.name, keys, true);  // made it here: the asset goes in right away
+  if (r2.err) failNote(`‘${r.name}’ 모음집은 만들었지만 담지 못했습니다: ${collWhy(r2.err)}`);
+  render(true);
+}
+// a failure shows where the user is looking: the open checklist, or else above the list
+function failNote(text) { if (cp) cp.msg = text; else cNote = {text, bad: true}; }
+
+// selection bar: '이 모음집에서 빼기' (no confirm, with 되돌리기)
+async function takeOut() {
+  const name = state.c;
+  const keys = [...uSel].filter(k => { const it = byKey(k); return it && it.listing_id && it.collections.includes(name); });
+  if (!name || !keys.length) return;
+  for (const k of keys) uSel.delete(k);
+  cNote = null;
+  const r = await collItems(name, keys, false);
+  if (r.err) { for (const k of keys) uSel.add(k); cNote = {text: `‘${name}’에서 빼지 못해 원래대로 되돌렸습니다: ${collWhy(r.err)}`, bad: true}; refocus = '#ubar [data-act="c-note-close"]'; }
+  else { cNote = {text: `‘${name}’에서 ${keys.length}개를 뺐습니다. 에셋과 다른 모음집은 그대로입니다.`, undo: {name, keys}}; refocus = '#ubar [data-act="c-undo"]'; }
+  render(true);
+}
+async function undoOut() {
+  if (!cNote || !cNote.undo) return;
+  const {name, keys} = cNote.undo;
+  cNote = null;
+  const r = await collItems(name, keys, true);
+  cNote = r.err ? {text: `되돌리지 못했습니다: ${collWhy(r.err)}`, bad: true} : {text: `‘${name}’에 ${keys.length}개를 다시 담았습니다.`};
+  refocus = '#ubar [data-act="c-note-close"]';
+  render(true);
+}
+
+// 모음집 관리: rename, ↑↓ order, delete (with its own confirm), create
+function openColl(focusNew) {
+  if (cp) closePop(false);
+  cm = {ren: null, renDraft: '', renMsg: '', renBusy: false, del: null, newDraft: '', newMsg: '', newBusy: false, msg: '',
+    opener: selectorFor(document.activeElement)};
+  $('coll')._html = '';
+  $('coll').showModal();
+  refocus = focusNew || !colls().length ? '#coll [data-act="c-new-name"]' : '#coll [data-act="c-ren"]';
+  render();
+}
+function collHTML() {
+  const l = colls();
+  const row = (c, i) => {
+    const q = esc(c), n = collCount(c);
+    if (cm.ren === c) return `<li><input class="c-input" type="text" data-act="c-ren-name" data-val="${q}" aria-label="‘${q}’의 새 이름" aria-describedby="c-ren-msg" autocomplete="off">` +
+      `<button class="act" type="button" data-act="c-ren-save" data-val="${q}">${cm.renBusy ? '저장하는 중…' : '저장'}</button>` +
+      `<button class="act" type="button" data-act="c-ren-cancel" data-val="${q}">취소</button>` +
+      `<p class="m-msg bad" id="c-ren-msg" role="alert">${esc(cm.renMsg)}</p></li>`;
+    return `<li><span class="name">${q}</span><span class="n">${n}개</span><span class="c-btns">` +
+      `<button class="act mv" type="button" data-act="c-up" data-val="${q}" aria-label="‘${q}’ 위로"${i ? '' : ' disabled'}>↑</button>` +
+      `<button class="act mv" type="button" data-act="c-down" data-val="${q}" aria-label="‘${q}’ 아래로"${i < l.length - 1 ? '' : ' disabled'}>↓</button>` +
+      `<button class="act" type="button" data-act="c-ren" data-val="${q}">이름 바꾸기</button>` +
+      `<button class="act danger" type="button" data-act="c-del" data-val="${q}">삭제</button></span>` +
+      (cm.del !== c ? '' : `<div class="c-confirm" role="group" aria-label="‘${q}’ 삭제 확인"><p>‘${q}’ 모음집을 지울까요? 모음집만 지워지고 에셋과 설치 파일, 내 태그는 그대로입니다.` +
+        (n ? ` 담긴 에셋 ${n}개는 이 모음집에서만 빠집니다.` : '') + '</p>' +
+        `<div class="m-btns"><button class="act" type="button" data-act="c-del-no" data-val="${q}">취소</button>` +
+        `<button class="danger-btn" type="button" data-act="c-del-yes" data-val="${q}">모음집 삭제</button></div></div>`) + '</li>';
+  };
+  return '<h2 id="c-title">모음집 관리</h2>' +
+    '<p>모음집은 에셋을 이름 붙인 묶음에 담아 두는 표시입니다. 파일을 옮기거나 복사하지 않습니다. 여기 순서대로 사이드바에 보입니다.</p>' +
+    (l.length ? `<ul class="c-list">${l.map(row).join('')}</ul>` : '<p class="hint">아직 모음집이 없습니다.</p>') +
+    (cm.msg ? `<p class="err" role="alert">${esc(cm.msg)}</p>` : '') +
+    '<h3><label for="c-new-name">새 모음집</label></h3>' +
+    '<div class="c-new-row"><input class="c-input" id="c-new-name" type="text" data-act="c-new-name" placeholder="이름" aria-describedby="c-new-msg" autocomplete="off">' +
+    `<button class="act" type="button" data-act="c-create">${cm.newBusy ? '만드는 중…' : '만들기'}</button></div>` +
+    `<p class="m-msg bad" id="c-new-msg" role="alert">${esc(cm.newMsg)}</p>` +
+    '<div class="m-btns"><button class="act" type="button" data-act="c-close">닫기</button></div>';
+}
+function renderColl() {
+  const d = $('coll');
+  if (!cm || !d.open) return;
+  const l = d.querySelector('.c-list'), top = l ? l.scrollTop : 0;
+  setHTML(d, collHTML());
+  const l2 = d.querySelector('.c-list');
+  if (l2) l2.scrollTop = top;
+  const n = $('c-new-name'), r = d.querySelector('[data-act="c-ren-name"]');
+  if (n && n.value !== cm.newDraft) n.value = cm.newDraft;
+  if (r && r.value !== cm.renDraft) r.value = cm.renDraft;
+}
+const cBtn = (act, c) => `#coll [data-act="${act}"][data-val="${CSS.escape(c)}"]`;
+async function dlgCreate() {
+  if (!cm || cm.newBusy) return;
+  const name = cm.newDraft.trim();
+  cm.newMsg = ''; cm.msg = '';
+  if (!name) { cm.newMsg = '이름을 입력하세요.'; render(); return; }
+  cm.newBusy = true; render();
+  const r = await createColl(name);
+  if (cm) { cm.newBusy = false; if (r.err) cm.newMsg = collWhy(r.err); else cm.newDraft = ''; refocus = '#coll [data-act="c-new-name"]'; }
+  render(true);
+}
+async function dlgRename() {
+  if (!cm || !cm.ren || cm.renBusy) return;
+  const old = cm.ren, neu = cm.renDraft.trim();
+  cm.renMsg = '';
+  if (!neu) { cm.renMsg = '이름을 입력하세요.'; render(); return; }
+  if (neu === old) { cm.ren = null; refocus = cBtn('c-ren', old); render(); return; }
+  cm.renBusy = true; render();
+  let made = neu;
+  const r = await cSave('/api/collections', {action: 'rename', name: old, new_name: neu}, {done: res => {
+    made = cleanColls(res.collections).find(c => sameName(c, neu)) || neu;
+    applyRename(old, made);
+  }});
+  if (cm) {
+    cm.renBusy = false;
+    if (r.err && !STALE.has(r.err.code)) { cm.renMsg = collWhy(r.err); refocus = '#coll [data-act="c-ren-name"]'; }
+    else { cm.ren = null; if (r.err) cm.msg = collWhy(r.err); refocus = r.err ? '#coll [data-act="c-new-name"]' : cBtn('c-ren', made); }
+  }
+  render(true);
+}
+async function dlgDelete(name) {
+  if (!cm) return;
+  const l = colls(), i = l.indexOf(name), next = l[i + 1] || l[i - 1];
+  cm.del = null; cm.msg = '';
+  refocus = next ? cBtn('c-ren', next) : '#coll [data-act="c-new-name"]';
+  const r = await deleteColl(name);
+  if (r.err && cm) { cm.msg = `‘${name}’ 모음집을 지우지 못해 원래대로 되돌렸습니다: ${collWhy(r.err)}`; refocus = cBtn('c-del', name); }
+  render(true);
+}
+async function dlgMove(name, d) {
+  if (!cm) return;
+  cm.msg = '';
+  const l = colls(), j = l.indexOf(name) + d;
+  // keep focus on the moved row; at either end the pressed arrow turns off, so the other one takes it
+  refocus = cBtn(j <= 0 ? 'c-down' : j >= l.length - 1 ? 'c-up' : d < 0 ? 'c-up' : 'c-down', name);
+  const r = await moveColl(name, d);
+  if (r.err && cm) cm.msg = `순서를 저장하지 못해 원래대로 되돌렸습니다: ${collWhy(r.err)}`;
+  render(true);
+}
+$('coll').addEventListener('cancel', e => {  // Esc steps back out of a rename or a delete question first
+  if (!cm || (!cm.ren && !cm.del)) return;
+  e.preventDefault();
+  const c = cm.ren || cm.del;
+  refocus = cBtn(cm.ren ? 'c-ren' : 'c-del', c);
+  cm.ren = cm.del = null; cm.renMsg = '';
+  render();
+});
+$('coll').addEventListener('close', () => {
+  const m = cm;
+  cm = null;
+  refocus = m && m.opener && document.querySelector(m.opener) ? m.opener : '#coll-sec [data-act="c-new"]';
+  render(true);
+});
+
+// ---------- 폴더 열기 (설치됨 tab) ----------
+const FOLDER_CODE_KO = {
+  not_installed: '카탈로그에 이 에셋의 설치 경로가 없습니다.',
+  missing_folder: '기록된 설치 폴더가 디스크에 없습니다. 지워졌거나 다른 곳으로 옮겨졌을 수 있습니다.',
+  unsupported: '폴더 열기는 Windows에서만 됩니다.',
+};
+async function openFolder(key) {
+  const it = byKey(key);
+  if (!it || folderBusy.has(key)) return;
+  folderBusy.add(key); folderMsg.delete(key); render();
+  let msg;
+  try {
+    const res = await fetch('/api/open-folder', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({listing_id: it.listing_id})});
+    let data = null;
+    try { data = await res.json(); } catch (e) { /* handled below */ }
+    msg = res.ok && data && data.ok ? {ok: true, text: '탐색기에서 폴더를 열었습니다'}
+      : {ok: false, text: res.status === 404 ? '카탈로그에 이 제품이 없습니다. 화면을 새로 고친 뒤 다시 시도하세요.'
+        : FOLDER_CODE_KO[data && data.code] || `폴더를 열지 못했습니다${data && data.error ? ': ' + data.error : ` (HTTP ${res.status})`}`};
+  } catch (e) { msg = {ok: false, text: '뷰어 서버에 연결하지 못했습니다. 뷰어를 띄운 터미널(catalog.py view)이 실행 중인지 확인하세요.'}; }
+  folderBusy.delete(key); folderMsg.set(key, msg);
+  refocus = `[data-card="${CSS.escape(key)}"] [data-act="open-folder"]`;  // it was disabled while waiting, so focus fell off
+  render();
+  if (msg.ok) setTimeout(() => { if (folderMsg.get(key) === msg) { folderMsg.delete(key); render(); } }, 4000);
+}
+
+// ---------- 제거 (설치됨 tab): POST /api/uninstall, one product per request, in order ----------
+const UNINST_CODE_KO = {
+  not_installed: '이미 설치돼 있지 않습니다. 목록을 새로 고칩니다.',
+  path_changed: '설치 위치가 바뀌었습니다. 목록을 새로 고친 뒤 다시 시도하세요.',
+  unsafe_path: '런처가 받은 폴더로 확인되지 않아 지우지 않았습니다.',
+  delete_failed: '지우지 못했습니다. 런처나 에디터가 파일을 쓰고 있을 수 있습니다.',
+};
+const uSel = new Set();  // item keys picked for '선택 제거'
+let ask = null;          // open confirm dialog: {targets, opener, go}
+let un = null;           // removal run: {targets, i, ok, fails, freed, gone, left, stopReq, active}
+let uRawOpen = false;
+const unBusy = () => !!(un && un.active);
+const sumSize = l => fmtSize(l.reduce((a, t) => a + (t.size ?? t.cache_size_bytes), 0)) || '0 GB';
+function ubarHTML() {
+  let out = '';
+  if (unBusy()) {
+    const n = un.targets.length, t = un.targets[un.i];
+    out += `<div class="ubar run" role="status"><span class="spin" aria-hidden="true"></span>` +
+      `<span>제거하는 중 <b>${un.i + 1} / ${n}</b> — ${esc(t.title)}${un.stopReq ? ' · 이것까지 지우고 멈춥니다' : ''}</span>` +
+      `<progress max="${n}" value="${un.i}" aria-label="제거한 에셋"></progress>` +
+      `<button class="act" type="button" data-act="u-stop" title="지금 지우는 것이 끝나면 나머지는 지우지 않습니다">${un.stopReq ? '멈추는 중…' : '중지'}</button></div>`;
+  } else if (un) {
+    const {ok, fails, freed, gone, left} = un;
+    const head = [ok.length && `<span class="good">${ok.length}개 제거 · ${fmtSize(freed) || '0 MB'} 확보</span>`,
+      fails.length && `<b>실패 ${fails.length}개</b>`, left && `중지해서 ${left}개는 지우지 않았습니다`].filter(Boolean).join(' · ');
+    out += `<div class="ubar res${fails.length ? ' bad' : ''}" role="${fails.length ? 'alert' : 'status'}">` +
+      '<button class="close" type="button" data-act="u-close">닫기</button>' +
+      `<div>제거 결과 — ${head || '지운 것이 없습니다'}</div>` +
+      (gone ? `<div class="hint">${gone}개는 폴더가 이미 없어 목록의 설치 표시만 지웠습니다.</div>` : '') +
+      // the launcher reads the folders only when it starts, so a running launcher keeps showing these as installed
+      (ok.length ? '<div class="hint u-launcher">에픽 런처에는 런처를 완전히 종료했다가 다시 켜면 반영됩니다(트레이 아이콘에서 종료).</div>' : '') +
+      (fails.length ? `<ul>${fails.map(f => `<li>${esc(f.title)} — <span class="why">${esc(f.msg)}</span></li>`).join('')}</ul>` +
+        `<details id="u-raw"${uRawOpen ? ' open' : ''}><summary>서버가 보낸 원문 보기</summary><ul>${fails.map(f => `<li><code>${esc(f.raw)}</code></li>`).join('')}</ul></details>` : '') +
+      '</div>';
+  }
+  if (cNote) out += `<div class="ubar cnote${cNote.bad ? ' bad' : ''}" role="${cNote.bad ? 'alert' : 'status'}">` +
+    `<button class="close" type="button" data-act="c-note-close">닫기</button>${esc(cNote.text)}` +
+    (cNote.undo ? ' <button class="linkbtn" type="button" data-act="c-undo">되돌리기</button>' : '') + '</div>';
+  // one selection for every tab: shown once something is picked, and always in 설치됨 (where removal lives)
+  for (const key of uSel) if (!byKey(key)) uSel.delete(key);
+  if (!unBusy() && (inInstalled() || uSel.size)) {
+    const shown = items().filter(it => passes(it)), sel = [...uSel].map(byKey);
+    const off = sel.filter(it => !passes(it)).length, inst = sel.filter(it => it.local_path);
+    if (shown.length || sel.length) out += '<div class="ubar sel">' +
+      `<span>선택 <b>${sel.length}</b>개${inInstalled() ? ` · 합계 <b>${sumSize(inst)}</b>` : ''}</span>` +
+      (off ? `<span class="hint">지금 조건에서 안 보이는 ${off}개 포함</span>` : '') +
+      `<button class="linkbtn" type="button" data-act="u-all">보이는 ${shown.length}개 모두 선택</button>` +
+      `<button class="linkbtn" type="button" data-act="u-none"${sel.length ? '' : ' disabled'}>선택 해제</button>` +
+      '<span class="sel-acts">' +
+      `<button class="act" type="button" data-act="c-pop-sel" aria-haspopup="dialog" aria-expanded="false"${sel.length ? '' : ' disabled'}>${ICON_DIR}모음집에 담기</button>` +
+      (state.c ? `<button class="act" type="button" data-act="c-out"${sel.some(it => it.collections.includes(state.c)) ? '' : ' disabled'}>이 모음집에서 빼기</button>` : '') +
+      (inInstalled() ? `<button class="danger-btn" type="button" data-act="u-bulk"${inst.length ? '' : ' disabled'}>선택 제거</button>` : '') +
+      '</span></div>';
+  }
+  return out;
+}
+function openAsk(keys, opener) {
+  if (unBusy() || ask) return;
+  const targets = keys.map(byKey).filter(it => it && it.local_path).sort((a, b) => b.cache_size_bytes - a.cache_size_bytes)
+    .map(it => ({key: it._key, id: it.listing_id, title: it.title || it.listing_id, path: it.local_path, size: it.cache_size_bytes}));
+  if (!targets.length) return;
+  ask = {targets, opener: selectorFor(opener), go: false};
+  const n = targets.length, d = $('uninst');
+  d.innerHTML = `<h2 id="u-title">${n === 1 ? '에셋 제거' : `에셋 ${n}개 제거`}</h2>` +
+    '<p class="u-warn" id="u-warn">이 PC에서 파일을 지웁니다. 보유한 에셋이라 런처에서 다시 설치할 수 있습니다. 프로젝트에 이미 추가한 파일은 지워지지 않습니다.</p>' +
+    '<h3>지워질 폴더</h3>' +
+    `<ul class="u-list">${targets.map(t => `<li><span class="t">${esc(t.title)}</span><span class="s">${fmtSize(t.size) || '용량 정보 없음'}</span><code>${esc(t.path)}</code></li>`).join('')}</ul>` +
+    `<p class="u-total">합계 ${n}개 · ${sumSize(targets)}</p>` +
+    '<p class="u-launcher">에픽 런처가 켜져 있으면 런처에는 다시 켠 뒤에 반영됩니다.</p>' +
+    `<div class="m-btns"><button class="act" type="button" id="u-cancel">취소</button><button class="danger-btn" type="button" id="u-go">${n === 1 ? '제거' : `${n}개 제거`}</button></div>`;
+  d.showModal();
+  $('u-cancel').focus();  // Enter right away cancels; removing takes a deliberate move to the red button
+}
+$('uninst').addEventListener('click', e => {
+  if (e.target.id === 'u-cancel') $('uninst').close();
+  else if (e.target.id === 'u-go' && ask && !ask.go) { ask.go = true; const {targets} = ask; $('uninst').close(); runUninstall(targets); }
+});
+$('uninst').addEventListener('close', () => {
+  const a = ask;
+  ask = null;
+  const el = a && !a.go && a.opener && document.querySelector(a.opener);
+  if (el) el.focus();
+});
+async function runUninstall(targets) {
+  if (unBusy()) return;
+  un = {targets, i: 0, ok: [], fails: [], freed: 0, gone: 0, left: 0, stopReq: false, active: true};
+  uRawOpen = false;
+  refocus = '#ubar [data-act="u-stop"]';
+  let reload = false;
+  for (; un.i < targets.length && !un.stopReq; un.i++) {
+    render(true);
+    const t = targets[un.i];
+    let msg, raw;
+    try {
+      // confirm_path is exactly the path the dialog showed; the server refuses if the catalog moved on since
+      const res = await fetch('/api/uninstall', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({listing_id: t.id, confirm_path: t.path})});
+      const text = await res.text();
+      let data = null;
+      try { data = JSON.parse(text); } catch (e) { /* handled below */ }
+      if (res.ok && data && data.item) {
+        const i = catalog.items.findIndex(x => x._key === t.key);
+        if (i >= 0) catalog.items[i] = Object.assign(norm(data.item, t.key), {_key: t.key});
+        const freed = +data.freed_bytes || 0;
+        un.freed += freed; if (!freed) un.gone++;
+        un.ok.push(t); uSel.delete(t.key); folderMsg.delete(t.key);
+        const s = catalog.summary;
+        if (num(s.downloaded) !== null) s.downloaded = Math.max(0, s.downloaded - 1);
+        continue;
+      }
+      const code = data && data.code;
+      raw = `HTTP ${res.status} ${text}`.slice(0, 600);
+      msg = res.status === 404 ? '카탈로그에 이 제품이 없습니다. 목록을 새로 고칩니다.'
+        : UNINST_CODE_KO[code] ? UNINST_CODE_KO[code] + (code === 'delete_failed' && data.partial ? ' 일부만 지워졌습니다.' : '')
+        : `제거하지 못했습니다: ${(data && data.error) || `HTTP ${res.status}`}`;
+      if (res.status === 404 || code === 'not_installed' || code === 'path_changed' || (data && data.partial)) reload = true;
+    } catch (e) {
+      msg = '뷰어 서버에 연결하지 못했습니다. 뷰어를 띄운 터미널(catalog.py view)이 실행 중인지 확인하세요.';
+      raw = String(e);
+    }
+    un.fails.push(Object.assign({msg, raw}, t));
+  }
+  un.left = targets.length - un.ok.length - un.fails.length;
+  un.active = false;
+  if (reload) try { setCatalog(await api('/api/catalog')); } catch (e) { /* keep the list as it is */ }
+  const a = document.activeElement;
+  if (!a || a === document.body || $('ubar').contains(a)) refocus = '#ubar [data-act="u-close"]';
+  render(true);
+}
+
+// ---------- data ----------
+function setCatalog(data) {
+  const prev = new Map(items().map(it => [it._key, it]));
+  const keepC = !!(catalog && cqN);  // a 모음집 save is on its way: keep the folders the screen already shows
+  catalog = {summary: data.summary || {}, collections: keepC ? catalog.collections : cleanColls(data.collections), items: (data.items || []).map((raw, i) => {
+    const it = norm(raw, 'row-' + i), old = prev.get(it._key);
+    if (old && pending.has(it._key)) it.user_tags = old.user_tags;  // keep the optimistic tags until their save returns
+    if (old && keepC) it.collections = old.collections;
+    return it;
+  })};
+}
+async function load() {
+  if (location.protocol === 'file:') { loadError = '로컬 서버 없이 파일로 열었습니다.'; render(); return; }
+  try {
+    setCatalog(await api('/api/catalog'));
+    loadError = '';
+    cardErr.clear(); cardOk.clear();
+  } catch (e) { loadError = e.message; }
+  render();
+}
+// One click = repeated POST /api/sync until `remaining` is 0. The first request imports the whole owned list;
+// each request then fills part of it from Fab. The list is refreshed after every request.
+// While running, the same button asks to stop after the current request; pressing it again later resumes.
+function errEntry(e) {
+  if (typeof e === 'string') { const m = /^([0-9a-f]{8}-[0-9a-f-]{27}):\s*(.*)$/i.exec(e); return m ? {id: m[1], reason: m[2]} : {id: e, reason: ''}; }
+  return {id: e.listing_id || '', title: e.title || '', reason: e.reason || e.error || e.message || ''};
+}
+async function sync() {
+  if (syncing()) { run.stopReq = true; render(); return; }
+  const resume = run && run.end !== 'done';
+  run = Object.assign(resume ? run : {added: 0, succeeded: 0, errors: new Map()},
+    {active: true, stopReq: false, end: '', error: '', stopped: '', calls: 0, last: null});
+  render();
+  try {
+    for (;;) {
+      const res = await api('/api/sync', {});
+      const im = res.imported || {}, en = res.enriched || {};
+      run.calls++;
+      run.added += +im.added || 0;
+      run.succeeded += +en.succeeded || 0;
+      for (const e of Array.isArray(en.errors) ? en.errors : []) {
+        const x = errEntry(e), it = items().find(i => i.listing_id === x.id);
+        x.at = it ? it.enriched_at : '';  // enriched_at when it failed; a later change means it arrived after all
+        run.errors.set(x.id || x.reason, x);
+      }
+      setCatalog(await api('/api/catalog'));
+      loadError = '';
+      const remaining = +res.remaining || 0;
+      if (en.stopped) { run.end = 'stopped'; run.stopped = String(en.stopped); break; }
+      if (!remaining) { run.end = 'done'; break; }
+      if (run.stopReq) { run.end = 'paused'; break; }
+      // guard against looping forever when the server keeps reporting the same items as remaining
+      if (run.last !== null && remaining >= run.last && !(+en.succeeded)) { run.end = 'stuck'; break; }
+      run.last = remaining;
+      render(true);
+    }
+  } catch (e) { run.end = 'failed'; run.error = e.message; }
+  run.active = false;
+  render(true);
+}
+
+// ---------- 직접 가져오기 (optional) ----------
+// The user opens Fab's JSON in their own logged-in browser and pastes it here. No cookies or tokens are involved.
+const FAB_API = 'https://www.fab.com/i/listings/';
+const MANUAL_CODE_KO = {
+  not_json: '붙여넣은 내용이 JSON이 아닙니다. 열린 페이지의 글자 전체(Ctrl+A, Ctrl+C)를 복사했는지 확인하세요.',
+  wrong_listing: '붙여넣은 내용이 다른 제품의 정보입니다. 이 창의 버튼으로 이 제품의 주소를 열어 다시 복사하세요.',
+  refused: '붙여넣은 내용이 정보가 아니라 Fab의 거절 응답입니다. Fab에 로그인된 브라우저에서 열어야 합니다. 로그인했는데도 정보 대신 거절 문구가 보이면 이 방법으로는 가져올 수 없습니다.',
+  unexpected_shape: '붙여넣은 내용이 Fab 제품 정보의 형태가 아닙니다. 각 칸에 맞는 주소의 페이지를 복사했는지 확인하세요.',
+  too_large: '붙여넣은 내용이 너무 큽니다. 안내한 주소의 페이지 내용만 복사해 붙여넣으세요.',
+};
+let manual = null;  // {key, id, opener (selector), busy}
+function precheck(text, kind) {
+  const t = text.trim();
+  if (!t) return kind === 'listing' ? {ok: false, msg: ''} : {ok: true, msg: ''};
+  let j;
+  try { j = JSON.parse(t); } catch (e) {
+    return {ok: false, msg: 'JSON으로 읽히지 않습니다. 페이지의 글자 전체를 복사했는지, 보기 좋게 바뀐 화면이 아니라 원본 데이터를 복사했는지 확인하세요.'};
+  }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return {ok: false, msg: MANUAL_CODE_KO.unexpected_shape};
+  if (typeof j.detail === 'string' && !('uid' in j) && !('versions' in j))
+    return {ok: false, msg: `정보가 아니라 Fab의 거절 응답입니다 (“${noteKo(j.detail)}”). Fab에 로그인된 브라우저에서 열어야 합니다. 로그인했는데도 정보 대신 거절 문구가 보이면 이 방법으로는 가져올 수 없습니다.`};
+  if (kind === 'listing') {
+    if (!j.uid || typeof j.title !== 'string') return {ok: false, msg: '제품 정보의 형태가 아닙니다. 1단계 주소의 페이지를 복사했는지 확인하세요.'};
+    if (String(j.uid).toLowerCase() !== manual.id.toLowerCase()) return {ok: false, msg: `다른 제품(“${j.title}”)의 정보입니다. 이 제품의 주소를 열어 다시 복사하세요.`};
+    const ue = (j.assetFormats || []).some(f => f && f.assetFormatType && f.assetFormatType.code === 'unreal-engine');
+    return {ok: true, msg: `확인됨: “${j.title}”의 제품 정보` + (ue ? '' : ' · 이 제품은 언리얼 엔진 형식이 없어 2단계는 건너뛰어도 됩니다')};
+  }
+  if (!Array.isArray(j.versions)) return {ok: false, msg: '엔진 버전 정보의 형태가 아닙니다. 2단계 주소의 페이지를 복사했는지 확인하세요.'};
+  return {ok: true, msg: '확인됨: 엔진 버전 정보'};
+}
+function showCheck(kind) {
+  const r = precheck($('m-' + kind).value, kind), m = $(`m-${kind}-msg`);
+  m.textContent = r.msg; m.className = 'm-msg ' + (r.msg ? (r.ok ? 'good' : 'bad') : '');
+  return r;
+}
+function openManual(key, opener) {
+  const it = byKey(key);
+  if (!it || !it.listing_id || !it.enrich_note) return;
+  manual = {key, id: it.listing_id, opener: selectorFor(opener), busy: false};
+  const u1 = FAB_API + it.listing_id, u2 = u1 + '/asset-formats/unreal-engine';
+  const urlRow = (u, label) => `<div class="m-row"><a class="act" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${label} ↗</a>` +
+    `<button class="act" type="button" data-copy="${esc(u)}">주소 복사</button><code>${esc(u)}</code></div>`;
+  const d = $('manual');
+  d.innerHTML = `<h2 id="m-title">직접 가져오기 <span>— ${esc(it.title || it.listing_id)}</span></h2>` +
+    '<p>Fab에 로그인한 내 브라우저에서 이 제품의 정보 페이지를 열어, 보이는 내용을 복사해 아래에 붙여넣습니다. ' +
+    '이 도구는 로그인 정보(쿠키·토큰)를 받지도 읽지도 않습니다. Fab에 로그인된 브라우저에서 열어야 합니다. 로그인했는데도 정보 대신 거절 문구가 보이면 이 방법으로는 가져올 수 없습니다.</p>' +
+    (gone(it) ? '<p class="m-gone">목록이 내려간 제품은 로그인해도 보이지 않을 수 있습니다.</p>' : '') +
+    '<p><b>복사 방법</b>: 열린 페이지에 보이는 글자 전체를 선택해 복사합니다(Ctrl+A, Ctrl+C). 브라우저가 JSON을 보기 좋게 바꿔 보여 주면 ‘원본 데이터(Raw)’ 보기에서 복사하세요.</p>' +
+    '<h3>1단계 · 제품 정보</h3>' + urlRow(u1, '제품 정보 열기') +
+    '<label for="m-listing">열린 페이지의 내용을 여기에 붙여넣기</label>' +
+    '<textarea id="m-listing" rows="5" spellcheck="false" aria-describedby="m-listing-msg"></textarea><p class="m-msg" id="m-listing-msg" aria-live="polite"></p>' +
+    '<h3>2단계 · 엔진 버전 정보 (선택)</h3>' + urlRow(u2, '엔진 버전 정보 열기') +
+    '<label for="m-formats">열린 페이지의 내용을 여기에 붙여넣기 (건너뛰면 엔진 버전·플랫폼·구성은 채워지지 않습니다)</label>' +
+    '<textarea id="m-formats" rows="4" spellcheck="false" aria-describedby="m-formats-msg"></textarea><p class="m-msg" id="m-formats-msg" aria-live="polite"></p>' +
+    '<p class="err" id="m-error" role="alert" hidden></p>' +
+    '<div class="m-btns"><button class="act" type="button" id="m-cancel">닫기</button><button class="sync" type="button" id="m-submit">가져오기</button></div>';
+  d.showModal();
+  $('m-listing').focus();
+}
+async function submitManual() {
+  if (!manual || manual.busy) return;
+  const err = $('m-error'), btn = $('m-submit');
+  const a = showCheck('listing'), b = showCheck('formats');
+  if (!a.ok || !b.ok) {
+    if (!a.ok && !a.msg) { $('m-listing-msg').textContent = '1단계 내용을 붙여넣어 주세요.'; $('m-listing-msg').className = 'm-msg bad'; }
+    $(!a.ok ? 'm-listing' : 'm-formats').focus();
+    return;
+  }
+  manual.busy = true; btn.disabled = true; btn.textContent = '가져오는 중…'; err.hidden = true;
+  const {key} = manual;
+  let res = null, data = null, msg = '';
+  try {
+    res = await fetch('/api/enrich-manual', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({listing_id: manual.id, listing_json: $('m-listing').value, formats_json: $('m-formats').value})});
+    try { data = await res.json(); } catch (e) { /* handled below */ }
+    if (res.ok && data && data.item) {
+      const i = catalog.items.findIndex(x => x._key === key);
+      if (i >= 0) catalog.items[i] = Object.assign(norm(data.item, key), {_key: key});
+      cardOk.add(key);
+      manual.done = true;
+      $('manual').close();
+      return;
+    }
+    msg = res.status === 404 ? '카탈로그에 이 제품이 없습니다. 화면을 새로 고친 뒤 다시 시도하세요.'
+      : MANUAL_CODE_KO[data && data.code] || (data && data.error) || `가져오지 못했습니다 (HTTP ${res.status})`;
+  } catch (e) { msg = '뷰어 서버에 연결하지 못했습니다. 뷰어를 띄운 터미널(catalog.py view)이 실행 중인지 확인하세요.'; }
+  manual.busy = false; btn.disabled = false; btn.textContent = '가져오기';
+  err.textContent = msg; err.hidden = false;  // the pasted text stays in place
+}
+$('manual').addEventListener('input', e => { if (e.target.id === 'm-listing') showCheck('listing'); else if (e.target.id === 'm-formats') showCheck('formats'); });
+$('manual').addEventListener('click', e => {
+  const c = e.target.closest('[data-copy]');
+  if (c) {
+    const done = () => { c.textContent = '복사했습니다'; setTimeout(() => { c.textContent = '주소 복사'; }, 1500); };
+    navigator.clipboard.writeText(c.dataset.copy).then(done, () => { getSelection().selectAllChildren(c.nextElementSibling); });
+  } else if (e.target.id === 'm-submit') submitManual();
+  else if (e.target.id === 'm-cancel' && !(manual && manual.busy)) $('manual').close();
+});
+$('manual').addEventListener('cancel', e => { if (manual && manual.busy) e.preventDefault(); });  // Esc waits for the request in flight
+$('manual').addEventListener('close', () => {
+  const m = manual;
+  manual = null;
+  if (m && m.done) render(true);
+  // back to the button that opened it; after a successful import that button is gone, so land on the card
+  const card = document.querySelector(`[data-card="${CSS.escape(m ? m.key : '')}"]`);
+  const el = (m && m.opener && document.querySelector(m.opener)) || (card && card.querySelector('a.act, button'));
+  if (el) el.focus();
+});
+
+// ---------- events ----------
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const {act, key, val, item} = el.dataset;
+  if (act === 'toggle') toggle(key, val);
+  else if (act === 'unset') update(() => { if (key === 'v' || key === 'q') state[key] = ''; else state.sel[key] = state.sel[key].filter(x => x !== val); });
+  else if (act === 'clear') update(() => { state.v = ''; state.q = ''; for (const f of FACETS) state.sel[f.key] = []; });
+  else if (act === 'sort') update(() => { state.sort = key; });
+  else if (act === 'sec') { secOpen.has(key) ? secOpen.delete(key) : secOpen.add(key); saveSecs(); render(); }
+  else if (act === 'sec-all') {
+    if (key === 'open') FACETS.forEach(f => secOpen.add(f.key)); else secOpen.clear();
+    saveSecs();
+    refocus = `#facets [data-act="sec-all"][data-key="${key === 'open' ? 'close' : 'open'}"]`;  // the pressed one turns disabled
+    render();
+  }
+  else if (act === 'open-folder') openFolder(item);
+  else if (act === 'pick') { if (!unBusy()) uSel.has(item) ? uSel.delete(item) : uSel.add(item); render(); }
+  else if (act === 'u-all') { for (const it of items()) if (passes(it)) uSel.add(it._key); render(); }
+  // outside 설치됨 the bar goes away with the selection, so focus waits on the current tab just above it
+  else if (act === 'u-none') { uSel.clear(); refocus = inInstalled() ? '#ubar [data-act="u-all"]' : '#tabs [aria-pressed="true"]'; render(); }
+  else if (act === 'c-view') { refocus = `#coll-sec [data-act="c-view"][data-val="${CSS.escape(val)}"]`; update(() => { state.c = state.c === val ? '' : val; }); }
+  else if (act === 'c-exit') { const c = state.c; refocus = `#coll-sec [data-act="c-view"][data-val="${CSS.escape(c)}"]`; update(() => { state.c = ''; }); }
+  else if (act === 'c-pop') openPop([item], `[data-card="${CSS.escape(item)}"] [data-act="c-pop"]`, false);
+  else if (act === 'c-pop-sel') openPop([...uSel], '#ubar [data-act="c-pop-sel"]', true);
+  else if (act === 'c-pop-close') closePop(true);
+  else if (act === 'c-check') popCheck(val);
+  else if (act === 'c-make') popMake();
+  else if (act === 'c-out') takeOut();
+  else if (act === 'c-undo') undoOut();
+  else if (act === 'c-note-close') { cNote = null; refocus = uSel.size || inInstalled() ? '#ubar [data-act="u-all"]' : '#tabs [aria-pressed="true"]'; render(); }
+  else if (act === 'c-manage') openColl(false);
+  else if (act === 'c-new') openColl(true);
+  else if (act === 'c-close') $('coll').close();
+  else if (act === 'c-create') dlgCreate();
+  else if (act === 'c-ren') { cm.ren = val; cm.renDraft = val; cm.renMsg = ''; cm.del = null; cm.msg = ''; refocus = '#coll [data-act="c-ren-name"]'; render();
+    const r = document.querySelector('#coll [data-act="c-ren-name"]'); if (r) r.select(); }
+  else if (act === 'c-ren-save') dlgRename();
+  else if (act === 'c-ren-cancel') { cm.ren = null; cm.renMsg = ''; refocus = cBtn('c-ren', val); render(); }
+  else if (act === 'c-del') { cm.del = val; cm.ren = null; cm.msg = ''; refocus = cBtn('c-del-no', val); render(); }
+  else if (act === 'c-del-no') { cm.del = null; refocus = cBtn('c-del', val); render(); }
+  else if (act === 'c-del-yes') dlgDelete(val);
+  else if (act === 'c-up' || act === 'c-down') dlgMove(val, act === 'c-up' ? -1 : 1);
+  else if (act === 'u-one') openAsk([item], el);
+  else if (act === 'u-bulk') openAsk([...uSel], el);
+  else if (act === 'u-stop') { if (unBusy()) { un.stopReq = true; render(); } }
+  else if (act === 'u-close') { un = null; if (inInstalled()) refocus = '#ubar [data-act="u-all"]'; render(); }
+  else if (act === 'more') { open.has(key) ? open.delete(key) : open.add(key); render(); }
+  else if (act === 'tag-add') { editing = item; draft = ''; refocus = `.tag-input[data-item="${CSS.escape(item)}"]`; render(); }
+  else if (act === 'tag-rm') saveTags(item, [], [val]);
+  else if (act === 'sync') sync();
+  else if (act === 'reload') { loadError = ''; catalog = null; render(); load(); }
+  else if (act === 'close-banner') { run = null; render(); }
+  else if (act === 'show-refused') update(() => { state.sel.st = ['nopublic']; });
+  else if (act === 'manual') openManual(item, el);
+});
+document.addEventListener('keydown', e => {
+  const el = e.target;
+  if (!el.classList || !el.classList.contains('tag-input')) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const value = el.value.trim(), key = el.dataset.item;
+    editing = null; draft = '';
+    if (value) saveTags(key, [value], []); else { refocus = `[data-act="tag-add"][data-item="${CSS.escape(key)}"]`; render(); }
+  } else if (e.key === 'Escape') {
+    editing = null; draft = ''; refocus = `[data-act="tag-add"][data-item="${CSS.escape(el.dataset.item)}"]`; render();
+  }
+});
+document.addEventListener('focusout', e => {
+  // leaving the tag input without Enter cancels it (unless focus moved into the suggestion list)
+  // (a card swapped out by a background refresh also fires focusout; ignore that one)
+  if (e.target.classList && e.target.classList.contains('tag-input') && e.target.isConnected && editing && !e.target.value.trim()) { editing = null; setTimeout(render); }
+});
+document.addEventListener('input', e => {
+  const act = e.target.dataset && e.target.dataset.act;
+  if (e.target.classList.contains('tag-input')) draft = e.target.value;
+  else if (act === 'c-name' && cp) cp.draft = e.target.value;
+  else if (act === 'c-new-name' && cm) cm.newDraft = e.target.value;
+  else if (act === 'c-ren-name' && cm) cm.renDraft = e.target.value;
+});
+// 모음집: Enter saves a typed name; the checklist keeps Tab inside itself and closes with Esc, its 닫기 or a click elsewhere
+document.addEventListener('keydown', e => {
+  const act = e.target.dataset && e.target.dataset.act;
+  if (e.key === 'Enter' && (act === 'c-name' || act === 'c-new-name' || act === 'c-ren-name')) {
+    e.preventDefault();
+    if (act === 'c-name') popMake(); else if (act === 'c-new-name') dlgCreate(); else dlgRename();
+  }
+});
+$('cpop').addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); closePop(true); }
+  else if (e.key === 'Tab') {
+    const f = [...$('cpop').querySelectorAll('input:not([disabled]), button:not([disabled])')];
+    if (!f.length) return;
+    if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+    else if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+  }
+});
+document.addEventListener('pointerdown', e => {
+  if (cp && !$('cpop').contains(e.target) && !e.target.closest(cp.anchor)) closePop(false);
+}, true);
+addEventListener('scroll', placePop, {passive: true});
+addEventListener('resize', placePop);
+document.addEventListener('toggle', e => {
+  if (e.target.id === 'about') aboutOpen = e.target.open;
+  else if (e.target.id === 'refused') refusedOpen = e.target.open;
+  else if (e.target.id === 'u-raw') uRawOpen = e.target.open;
+  else if (e.target.classList && e.target.classList.contains('raw')) rawOpen = e.target.open;
+  else if (e.target.closest && e.target.closest('#banner')) detailsOpen = e.target.open;
+}, true);
+document.addEventListener('error', e => {
+  if (e.target.tagName === 'IMG' && e.target.classList.contains('thumb')) {
+    const card = e.target.closest('[data-card]'), it = card && byKey(card.dataset.card);
+    tpl.innerHTML = placeholder(it ? it.title : '');
+    e.target.replaceWith(tpl.content.firstElementChild);
+  }
+}, true);
+$('q').addEventListener('input', e => { state.q = e.target.value; writeHash(); renderSide(); renderMain(); });
+$('ver').addEventListener('change', e => update(() => { state.v = e.target.value; }));
+$('sync').addEventListener('click', sync);
+$('side-toggle').addEventListener('click', () => {
+  const a = $('aside'); a.classList.toggle('open');
+  $('side-toggle').setAttribute('aria-expanded', a.classList.contains('open')); renderSide();
+});
+window.addEventListener('hashchange', () => { readHash(); render(); });
+
+readHash();
+render();
+load();
+</script>
+</body>
+</html>

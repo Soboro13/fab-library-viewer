@@ -1,0 +1,58 @@
+name: 써 본 후기·막힌 곳
+description: 써 보면서 막히거나 헷갈린 곳, 틀린 정보, 좋았던 점을 알려 주세요.
+title: "[후기] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **이슈는 공개됩니다.** 오류 문구에 든 사용자 이름(`C:\Users\이름`)과 개인 정보는 지우고 올려 주세요.
+
+        써 봐 주셔서 고맙습니다. 아는 만큼만 적어 주시면 됩니다. 반드시 채울 칸은 첫 칸 하나뿐입니다.
+  - type: textarea
+    id: goal
+    attributes:
+      label: 무엇을 하려고 했고, 어떻게 됐나요?
+      description: "예: UE 5.5에서 쓸 수 있는 판타지 환경 에셋을 찾으려고 엔진 버전과 스타일을 골랐다."
+    validations:
+      required: true
+  - type: textarea
+    id: stuck
+    attributes:
+      label: 어디서 막혔거나 헷갈렸나요?
+      description: 버튼 이름, 화면 문구, 탭 이름을 적어 주시면 찾기 쉽습니다. 스크린샷은 이 칸에 끌어다 놓아도 됩니다.
+  - type: textarea
+    id: wrong_info
+    attributes:
+      label: 틀린 정보가 있었나요?
+      description: 제품 이름과 무엇이 틀렸는지 적어 주세요(엔진 버전, 스타일, 설치 여부 등).
+  - type: textarea
+    id: other
+    attributes:
+      label: 그 밖에 하고 싶은 말
+      description: 좋았던 점, 있었으면 하는 기능 등
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows 버전
+      options:
+        - Windows 11
+        - Windows 10
+        - 기타 또는 모름
+  - type: input
+    id: python
+    attributes:
+      label: Python 버전
+      description: 터미널에서 `python --version`을 입력하면 나옵니다.
+      placeholder: "예: Python 3.13.1"
+  - type: input
+    id: assets
+    attributes:
+      label: 보유 에셋 수(대략)
+      description: 화면 위쪽의 '전체 N개'를 보면 됩니다.
+      placeholder: "예: 약 200개"
+  - type: input
+    id: sync_time
+    attributes:
+      label: 동기화에 걸린 시간(잰 경우)
+      description: 재지 않았으면 비워 두세요.
+      placeholder: "예: 약 12분"

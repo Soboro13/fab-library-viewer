@@ -1,0 +1,12 @@
+# 작업 증거와 시험 사본
+/.tooling/
+/.test-data/
+/.package-test/
+
+# 개인 라이브러리 파일
+**/library_catalog.json
+**/FabLibraryViewer/
+
+# 파이썬 실행 부산물
+**/__pycache__/
+**/*.pyc

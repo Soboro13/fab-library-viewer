@@ -1,0 +1,54 @@
+name: 오류 신고
+description: 뷰어가 켜지지 않거나, 오류 문구가 뜨거나, 버튼이 동작하지 않을 때 알려 주세요.
+title: "[오류] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **이슈는 공개됩니다.** 오류 문구에 든 사용자 이름(`C:\Users\이름`)과 개인 정보는 지우고 올려 주세요.
+
+        반드시 채울 칸은 첫 칸 하나뿐입니다.
+  - type: textarea
+    id: steps
+    attributes:
+      label: 무엇을 누른 뒤였나요?
+      description: "예: open-viewer.bat를 더블클릭하자마자 / 동기화를 누르고 1분쯤 지나서 / 설치됨 탭에서 제거를 누른 뒤"
+    validations:
+      required: true
+  - type: textarea
+    id: error_text
+    attributes:
+      label: 터미널 창이나 화면에 나온 오류 문구
+      description: 검은 터미널 창의 글자를 복사해 붙여 주세요(사용자 이름은 지워 주세요). 스크린샷은 이 칸에 끌어다 놓아도 됩니다.
+      render: text
+  - type: textarea
+    id: expected
+    attributes:
+      label: 원래 어떻게 될 거라고 생각했나요?
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows 버전
+      options:
+        - Windows 11
+        - Windows 10
+        - 기타 또는 모름
+  - type: input
+    id: python
+    attributes:
+      label: Python 버전
+      description: 터미널에서 `python --version`을 입력하면 나옵니다.
+      placeholder: "예: Python 3.13.1"
+  - type: input
+    id: assets
+    attributes:
+      label: 보유 에셋 수(대략)
+      description: 화면 위쪽의 '전체 N개'를 보면 됩니다.
+      placeholder: "예: 약 200개"
+  - type: input
+    id: sync_time
+    attributes:
+      label: 동기화에 걸린 시간(잰 경우)
+      description: 재지 않았으면 비워 두세요.
+      placeholder: "예: 약 12분"

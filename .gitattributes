@@ -1,0 +1,6 @@
+*.py text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.jpg -text
+# ZIP에서도 실행 파일의 CRLF 바이트를 유지한다.
+open-viewer.bat -text !eol
