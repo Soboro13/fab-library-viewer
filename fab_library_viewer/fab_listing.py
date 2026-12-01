@@ -77,12 +77,16 @@ def _request_json(url: str) -> Any:
             rejection = "HTTP 404"
         json_forbidden = (exc.code == 403 and not hint
                           and exc.headers.get("Content-Type", "").split(";", 1)[0].strip().casefold() == "application/json")
-        try:
-            body = exc.read() if json_forbidden or exc.code == 404 else b""
-        except OSError:
-            body = b""
-        finally:
-            exc.close()
+        body = b""
+        # In Python 3.9 a streamless HTTPError does not initialize the response wrapper.
+        if exc.fp is not None:
+            try:
+                if json_forbidden or exc.code == 404:
+                    body = exc.read()
+            except OSError:
+                pass
+            finally:
+                exc.close()
         payload = None
         if body:
             try:
