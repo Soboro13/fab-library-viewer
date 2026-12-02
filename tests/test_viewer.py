@@ -18,6 +18,7 @@ import urllib.error
 from email.message import Message
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 from unittest.mock import Mock, call, patch
 from uuid import uuid4
 
@@ -78,7 +79,7 @@ def manual_sources(uid=FIRST):
         "tags": [{"uid": "synthetic-style", "name": "Fantasy"}, {"uid": "synthetic-feature", "name": "Rigged"}],
         "assetFormats": [{"assetFormatType": {"code": "unreal-engine"}}],
         "thumbnails": [{"mediaUrl": "https://media.fab.com/synthetic/thumb.png"}],
-        "description": "Synthetic source text must not be stored.",
+        "description": "<p>Synthetic &amp; useful</p><p>Second paragraph</p>",
         "user_tags": ["Overwrite"], "collections": ["Overwrite"], "local_path": "C:/Overwrite", "cache_size_bytes": 1,
         "ownership_status": "unconfirmed", "account_private": "synthetic-do-not-store",
     }
@@ -429,7 +430,7 @@ class CatalogTests(unittest.TestCase):
                           cache_row("", "Legacy Missing", ["assets/props"], "ue")])
         self.import_launcher()
         self.assertEqual(self.load()["legacy_excluded"], 1)
-        summary = storage.catalog_summary(self.load())
+        summary = storage.catalog_summary(self.load(), self.destination)
         self.assertEqual({field: summary[field] for field in ("fab_products", "legacy_excluded", "downloaded")},
                          {"fab_products": 3, "legacy_excluded": 1, "downloaded": 1})
         catalog.update_user_tags(self.destination, FIRST, ["Keep counts"], [])
@@ -871,6 +872,23 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(self.load()["items"][0][field], first[field])
         self.run_cli("validate")
 
+    def test_launcher_import_preserves_details_and_user_note(self):
+        self.import_launcher()
+        payload = self.load()
+        seed_collections(payload)
+        fields = {
+            "description": "Detail text", "media_urls": ["https://media.fab.com/picture.png"],
+            "licenses": ["Personal"], "published_at": "2026-01-01T00:00:00Z",
+            "rating_average": 4.5, "rating_count": 2, "is_ai_generated": True,
+            "details_at": "2026-01-01T00:00:00Z", "user_note": "Keep this note",
+            "user_tags": ["Keep"], "collections": ["Projects"],
+        }
+        payload["items"][0].update(fields)
+        storage.persist_document(self.destination, payload)
+        self.import_launcher()
+        actual = self.load()["items"][0]
+        self.assertEqual({field: actual[field] for field in fields}, fields)
+
     def test_empty_enrichment_retains_existing_values(self):
         self.import_launcher()
         payload = self.load()
@@ -888,8 +906,10 @@ class CatalogTests(unittest.TestCase):
                     self.run_cli("enrich", "--listing-id", FIRST)
                 after = self.load()
                 self.assertTrue(after["items"][0].pop("enriched_at"))
+                self.assertTrue(after["items"][0].pop("details_at"))
                 expected_payload = json.loads(json.dumps(before))
                 expected_payload["items"][0].pop("enriched_at")
+                expected_payload["items"][0].pop("details_at")
                 self.assertEqual(after, expected_payload)
 
     def test_default_all_and_single_enrichment_selection(self):
@@ -1252,6 +1272,9 @@ class ViewerServerTests(unittest.TestCase):
 
         saved = root / installed.name
         self.set_installation(saved)
+        status, shown, _ = self.request("GET", "/api/catalog")
+        self.assertEqual(status, 200)
+        self.assertEqual(Path(shown["items"][0]["removal_path"]), installed)
         with patch.object(os, "startfile") as start:
             status, payload, _ = self.post("/api/open-folder", {"listing_id": FIRST})
         self.assertEqual((status, payload), (200, {"ok": True}))
@@ -1355,7 +1378,8 @@ class ViewerServerTests(unittest.TestCase):
                         self.assertTrue(fetch_started.wait(2))
                         removal = executor.submit(self.uninstall, directory)
                         self.assertTrue(delete_started.wait(2))
-                        self.assertEqual(self.uninstall(directory)[0], 409)
+                        status, result = self.uninstall(directory)
+                        self.assertEqual((status, result["code"]), (409, "cache_busy"))
                         status, result, _ = self.post("/api/tags", {"listing_id": FIRST, "add": ["During removal"]})
                         self.assertEqual(status, 200, result)
                     finally:
@@ -1384,7 +1408,7 @@ class ViewerServerTests(unittest.TestCase):
                 try:
                     self.assertTrue(started.wait(2))
                     status, result = self.uninstall(directory)
-                    self.assertEqual((status, result["code"]), (409, "unsafe_path"))
+                    self.assertEqual((status, result["code"]), (409, "cache_busy"))
                     self.assertTrue(directory.is_dir())
                 finally:
                     release.set()
@@ -1397,7 +1421,11 @@ class ViewerServerTests(unittest.TestCase):
         self.assertEqual(set(payload), {"summary", "collections", "items"})
         self.assertEqual(payload["collections"], [])
         self.assertEqual(payload["items"][0]["collections"], [])
-        self.assertEqual(set(payload["summary"]), {"synced_at", "sync_status", "sync_notes", "total_products", "indexed_products", "category_counts", "fab_products", "legacy_excluded", "downloaded"})
+        self.assertEqual(set(payload["summary"]), {
+            "synced_at", "sync_status", "sync_notes", "total_products", "indexed_products",
+            "category_counts", "fab_products", "legacy_excluded", "downloaded",
+            "details_pending", "backup_count", "last_backup",
+        })
         self.assertEqual(payload["summary"]["fab_products"], 1)
         self.assertEqual(payload["summary"]["legacy_excluded"], 0)
         self.assertEqual(payload["summary"]["downloaded"], 0)
@@ -1475,6 +1503,74 @@ class ViewerServerTests(unittest.TestCase):
         self.assertEqual(result["enriched"]["stopped"], "Two consecutive failures with the same cause: Network error")
 
     @unittest.skipUnless(os.name == "nt", "Windows local-drive policy")
+    def test_legacy_items_have_default_details_and_notes_without_rewriting_source(self):
+        document = storage.read_document(self.destination)
+        for key in storage.DETAIL_DEFAULTS:
+            document["items"][0].pop(key)
+        self.destination.write_text(json.dumps(document), encoding="utf-8")
+        raw = self.destination.read_bytes()
+        storage.ensure_catalog(document)
+        status, result, _ = self.request("GET", "/api/catalog")
+        self.assertEqual(status, 200)
+        self.assertEqual({key: result["items"][0][key] for key in storage.DETAIL_DEFAULTS}, storage.DETAIL_DEFAULTS)
+        self.assertEqual(self.destination.read_bytes(), raw)
+        for key, value in {
+            "description": [], "media_urls": ["a", 1], "licenses": "Personal", "published_at": 7,
+            "rating_average": True, "rating_count": 3.0, "is_ai_generated": 1, "details_at": False, "user_note": {},
+        }.items():
+            with self.subTest(key=key):
+                invalid = {**document, "items": [{**document["items"][0], key: value}]}
+                self.assertTrue(any(key in issue for issue in storage.catalog_issues(invalid)))
+                with self.assertRaisesRegex(storage.CatalogError, key):
+                    storage.project_catalog(invalid)
+
+    def test_gallery_is_filtered_when_reading_and_saving_catalog(self):
+        document = storage.read_document(self.destination)
+        allowed = ["https://media.fab.com/gallery.png", "https://cdn1.epicgames.com:443/gallery.jpg"]
+        document["items"][0].update(media_urls=["https://untrusted.invalid/a", *allowed, "http://media.fab.com/x"],
+                                    description="Text <b>only</b>")
+        self.destination.write_text(json.dumps(document), encoding="utf-8")
+        status, result, _ = self.request("GET", "/api/catalog")
+        self.assertEqual(status, 200)
+        self.assertEqual(result["items"][0]["media_urls"], allowed)
+        self.assertEqual(result["items"][0]["description"], "Text only")
+        storage.persist_document(self.destination, document)
+        self.assertEqual(storage.read_document(self.destination)["items"][0]["media_urls"], allowed)
+
+    def test_note_saves_and_clears_and_item_responses_include_private_state(self):
+        text = "첫 줄\n" + "가" * 496
+        status, result, _ = self.post("/api/note", {"listing_id": FIRST, "note": f"  {text}  "})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(set(result["item"]), set(storage.ITEM_FIELDS))
+        self.assertEqual(result["item"]["user_note"], text)
+        status, result, _ = self.post("/api/tags", {"listing_id": FIRST, "add": ["Tag"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["item"]["user_note"], text)
+        self.assertEqual(self.post("/api/collections", {"action": "create", "name": "Notes"})[0], 200)
+        status, result, _ = self.post("/api/collections/items", {"name": "Notes", "add": [FIRST]})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["items"][0]["user_note"], text)
+        status, result, _ = self.post("/api/note", {"listing_id": FIRST, "note": " \n "})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["item"]["user_note"], "")
+        self.assertEqual(result["item"]["user_tags"], ["Tag"])
+        self.assertEqual(result["item"]["collections"], ["Notes"])
+        self.assertEqual(storage.read_document(self.destination)["items"][0]["user_note"], "")
+
+    def test_note_rejects_bad_input_and_uses_existing_request_guards(self):
+        original = self.destination.read_bytes()
+        for invalid in (None, 123, "a" * 501, "\tbad", "bad\r\n", "bad\x00", "\x85bad", "\ud800"):
+            with self.subTest(invalid=invalid):
+                status, result, _ = self.post("/api/note", {"listing_id": FIRST, "note": invalid})
+                self.assertEqual((status, result["code"]), (400, "invalid_note"))
+        for uid, expected in (("bad-id", 400), (UNOWNED, 404)):
+            self.assertEqual(self.post("/api/note", {"listing_id": uid, "note": "text"})[0], expected)
+        for headers in ({"Host": "foreign.invalid"}, {"Origin": "https://foreign.invalid"}):
+            self.assertEqual(self.post("/api/note", {"listing_id": FIRST, "note": "text"}, headers)[0], 403)
+        self.assertEqual(self.request("POST", "/api/note", b"{}")[0], 400)
+        self.assertEqual(self.post("/api/note", {"listing_id": FIRST, "note": "x" * server.MAX_REQUEST_BYTES})[0], 400)
+        self.assertEqual(self.destination.read_bytes(), original)
+
     def test_open_and_removal_reject_nonlocal_saved_paths_before_any_probe(self):
         for location in NONLOCAL_PATHS:
             with self.subTest(location=location):
@@ -1821,9 +1917,15 @@ class ViewerServerTests(unittest.TestCase):
         payload = storage.read_document(self.destination)
         seed_collections(payload)
         payload["items"][0].update(user_tags=["Keep"], local_path="C:/Synthetic/Keep", cache_size_bytes=123,
-                                   ownership_status="confirmed", enrich_note="Mature content hidden for user")
+                                   ownership_status="confirmed", enrich_note="Mature content hidden for user",
+                                   user_note="Private note")
         storage.persist_document(self.destination, payload)
         listing, formats, groups = manual_sources()
+        listing.update(
+            isAiGenerated=True, ratings={"averageRating": 4.2, "total": 6},
+            medias=[{"images": [{"width": 640, "url": "https://media.fab.com/preview.png"}]}],
+            licenses=[{"name": "Personal"}], publishedAt="2026-01-01T00:00:00Z",
+        )
         with patch("fab_library_viewer.operations.get_tag_groups", return_value=groups):
             status, result, _ = self.post("/api/enrich-manual", {"listing_id": FIRST,
                                         "listing_json": json.dumps(listing), "formats_json": json.dumps(formats)})
@@ -1834,14 +1936,19 @@ class ViewerServerTests(unittest.TestCase):
                              "style_tags": ["Fantasy"], "feature_tags": ["Rigged"], "target_platforms": ["Windows"],
                              "asset_formats": ["unreal-engine"], "listing_type": "3d-model", "distribution_method": "asset_pack"}.items():
             self.assertEqual(item[field], value)
-        for field in ("user_tags", "collections", "local_path", "cache_size_bytes", "ownership_status"):
+        for field in ("user_tags", "user_note", "collections", "local_path", "cache_size_bytes", "ownership_status"):
             self.assertEqual(item[field], payload["items"][0][field])
         self.assertEqual(item["enrich_note"], "")
         self.assertTrue(item["enriched_at"])
         self.assertEqual(storage.read_document(self.destination)["items"][0], item)
         self.assertEqual(storage.read_document(self.destination)["collections"], ["Projects", "Empty"])
         self.assertNotIn("synthetic-do-not-store", self.destination.read_text(encoding="utf-8"))
-        self.assertNotIn("description", item)
+        self.assertEqual(item["description"], "Synthetic & useful\nSecond paragraph")
+        self.assertEqual(item["media_urls"], ["https://media.fab.com/preview.png"])
+        self.assertEqual(item["licenses"], ["Personal"])
+        self.assertEqual(item["published_at"], "2026-01-01T00:00:00Z")
+        self.assertEqual((item["rating_average"], item["rating_count"], item["is_ai_generated"]), (4.2, 6, True))
+        self.assertTrue(item["details_at"])
         self.assertEqual(self.request("GET", "/api/catalog")[1]["items"][0], item)
 
     def test_manual_without_formats_or_tag_groups_still_fills_other_fields(self):
@@ -1979,7 +2086,7 @@ class ViewerServerTests(unittest.TestCase):
                       "stopped": "", "remaining": 1}) as enriched:
                 status, payload, _ = self.post("/api/sync", {})
         self.assertEqual(status, 200)
-        self.assertEqual(set(payload), {"imported", "enriched", "remaining", "summary"})
+        self.assertEqual(set(payload), {"imported", "enriched", "remaining", "summary", "backup"})
         self.assertEqual(payload["imported"], {"added": 0, "updated": 1})
         self.assertEqual(payload["enriched"]["errors"][0], {"listing_id": FIRST, "title": "Synthetic Forest", "reason": "Synthetic failure"})
         self.assertEqual(payload["enriched"]["failed"], 1)
@@ -2044,10 +2151,161 @@ class ViewerServerTests(unittest.TestCase):
         enriched.assert_not_called()
         self.assertEqual(self.request("GET", "/api/catalog")[0], 200)
 
+    def test_sync_fetches_new_items_before_old_details_and_counts_both(self):
+        payload = storage.read_document(self.destination)
+        first = payload["items"][0]
+        stamp = "2026-01-01T00:00:00Z"
+        first.update(enriched_at=stamp, engine_versions=["5.8"], user_note="Private note")
+        payload["items"].extend([
+            dict(first, listing_id=SECOND, enriched_at="", user_note=""),
+            dict(first, listing_id=UNOWNED, enrich_note="HTTP 404", user_note=""),
+        ])
+        storage.persist_document(self.destination, payload)
+        self.assertEqual(self.request("GET", "/api/catalog")[1]["summary"]["details_pending"], 1)
+        with patch.object(catalog, "import_launcher", return_value={}), patch.object(
+            catalog, "fetch_listing", return_value={"description": "Details", "is_ai_generated": True},
+        ) as fetch:
+            status, first_batch, _ = self.post("/api/sync", {"enrich_limit": 1})
+            self.assertEqual(status, 200)
+            self.assertEqual(first_batch["remaining"], 1)
+            self.assertEqual(first_batch["summary"]["details_pending"], 1)
+            status, second_batch, _ = self.post("/api/sync", {"enrich_limit": 1})
+            self.assertEqual(status, 200)
+            self.assertEqual(second_batch["remaining"], 0)
+            self.assertEqual(second_batch["summary"]["details_pending"], 0)
+        self.assertEqual(fetch.call_args_list, [call(SECOND), call(FIRST)])
+        assets = storage.read_document(self.destination)["items"]
+        self.assertTrue(all(item["details_at"] and item["is_ai_generated"] for item in assets[:2]))
+        self.assertEqual(assets[0]["user_note"], "Private note")
+        self.assertEqual(assets[0]["engine_versions"], ["5.8"])
+        self.assertEqual(assets[2]["details_at"], "")
+
+    def test_details_backfill_failures_preserve_existing_metadata(self):
+        payload = storage.read_document(self.destination)
+        prior = payload["items"][0]
+        prior.update(enriched_at="2026-01-01T00:00:00Z", engine_versions=["5.8"], user_note="Keep")
+        storage.persist_document(self.destination, payload)
+        blocked = fab_listing.FabListingError("Blocked", blocked=True)
+        refused = fab_listing.FabListingError("Missing", rejection="HTTP 404")
+        with patch.object(catalog, "import_launcher", return_value={}), patch.object(
+            catalog, "fetch_listing", side_effect=[blocked, refused],
+        ) as fetch:
+            status, failed, _ = self.post("/api/sync", {})
+            self.assertEqual(status, 200)
+            self.assertEqual((failed["remaining"], failed["summary"]["details_pending"]), (1, 1))
+            self.assertEqual(storage.read_document(self.destination)["items"][0], prior)
+            status, failed, _ = self.post("/api/sync", {})
+            self.assertEqual(status, 200)
+            self.assertEqual((failed["remaining"], failed["summary"]["details_pending"]), (0, 0))
+            self.assertEqual(storage.read_document(self.destination)["items"][0], dict(prior, enrich_note="HTTP 404"))
+            self.assertEqual(self.post("/api/sync", {})[1]["remaining"], 0)
+        self.assertEqual(fetch.call_args_list, [call(FIRST), call(FIRST)])
+
+    def test_sync_backs_up_original_bytes_before_import_once_per_day(self):
+        original = self.destination.read_bytes()
+        today = date.today()
+        daily = self.destination.parent / "backups" / f"{self.destination.stem}-{today:%Y%m%d}.json"
+
+        def replace_catalog(*args):
+            self.assertEqual(daily.read_bytes(), original)
+            document = storage.read_document(self.destination)
+            document["items"][0].update(user_note="Changed after backup", enrich_note="HTTP 404",
+                                        enriched_at="2026-01-01T00:00:00Z")
+            storage.persist_document(self.destination, document)
+            return {}
+
+        with patch.object(catalog, "import_launcher", side_effect=replace_catalog) as imported:
+            for created in (True, False):
+                status, result, _ = self.post("/api/sync", {})
+                self.assertEqual(status, 200, result)
+                self.assertEqual(result["backup"], {"created": created, "error": ""})
+                self.assertEqual(result["summary"]["backup_count"], 1)
+                self.assertEqual(result["summary"]["last_backup"], today.isoformat())
+        self.assertEqual(imported.call_count, 2)
+        self.assertNotEqual(self.destination.read_bytes(), original)
+        self.assertEqual(daily.read_bytes(), original)
+
+    def test_backup_retention_only_prunes_matching_regular_files(self):
+        folder = self.root / "backups"
+        folder.mkdir()
+        today = date.today()
+
+        def filename(days_ago):
+            return folder / f"{self.destination.stem}-{today-timedelta(days=days_ago):%Y%m%d}.json"
+
+        for days in range(1, 11):
+            filename(days).write_bytes(b"previous backup")
+        unrelated = folder / "other-20000101.json"
+        invalid_date = folder / f"{self.destination.stem}-20000230.json"
+        for file in (unrelated, invalid_date):
+            file.write_bytes(b"leave untouched")
+        directory = filename(11)
+        directory.mkdir()
+        linked = filename(12)
+        os.link(unrelated, linked)
+        status = storage.backup_catalog(self.destination)
+        self.assertEqual(status, {"created": True, "error": ""})
+        self.assertTrue(all(filename(days).is_file() for days in range(7)))
+        self.assertFalse(any(filename(days).exists() for days in range(7, 11)))
+        self.assertTrue(directory.is_dir())
+        self.assertEqual([path.read_bytes() for path in (unrelated, invalid_date, linked)], [b"leave untouched"] * 3)
+        summary = self.request("GET", "/api/catalog")[1]["summary"]
+        self.assertEqual((summary["backup_count"], summary["last_backup"]), (7, today.isoformat()))
+
+    def test_backup_does_not_follow_a_link_at_the_backup_directory(self):
+        folder = self.root / "backups"
+        target = self.root / "outside backups"
+        target.mkdir()
+        if os.name == "nt":
+            fixture_junction(self, target, folder)
+        else:
+            folder.symlink_to(target, target_is_directory=True)
+        result = storage.backup_catalog(self.destination)
+        self.assertFalse(result["created"])
+        self.assertTrue(result["error"])
+        self.assertEqual(list(target.iterdir()), [])
+        self.assertEqual(self.request("GET", "/api/catalog")[1]["summary"]["backup_count"], 0)
+
+    def test_backup_failure_is_private_and_does_not_interrupt_sync(self):
+        original = self.destination.read_bytes()
+        with patch.object(storage.os, "fsync", side_effect=OSError(f"Cannot write {self.root / 'private'}")), patch.object(
+            catalog, "import_launcher", return_value={},
+        ) as imported, patch.object(catalog, "enrich_catalog", return_value={
+            "succeeded": 0, "failed": 0, "errors": [], "stopped": "", "remaining": 1,
+        }) as enriched:
+            status, result, _ = self.post("/api/sync", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(result["backup"], {"created": False, "error": "The operation failed. Local path details are private."})
+        self.assertEqual(result["summary"]["backup_count"], 0)
+        self.assertEqual(result["summary"]["last_backup"], "")
+        self.assertEqual(list((self.root / "backups").iterdir()), [])
+        self.assertEqual(self.destination.read_bytes(), original)
+        imported.assert_called_once()
+        enriched.assert_called_once()
+
+    def test_backup_download_sends_exact_bytes_and_checks_origin_and_host(self):
+        raw = (json.dumps(storage.read_document(self.destination), ensure_ascii=False) + "\r\n  ").encode("utf-8")
+        self.destination.write_bytes(raw)
+        with contextlib.closing(http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)) as connection:
+            connection.request("GET", "/api/backup")
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.getheader("Content-Type"), "application/json")
+            self.assertEqual(response.getheader("Content-Disposition"),
+                             f'attachment; filename="fab-library-catalog-{date.today():%Y%m%d}.json"')
+            self.assertEqual(response.getheader("Content-Length"), str(len(raw)))
+            self.assertEqual(response.getheader("Cache-Control"), "no-store")
+            self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(response.getheader("X-Frame-Options"), "DENY")
+            self.assertEqual(response.read(), raw)
+        for headers in ({"Host": "foreign.invalid"}, {"Origin": "https://foreign.invalid"}, {"Sec-Fetch-Site": "cross-site"}):
+            self.assertEqual(self.request("GET", "/api/backup", headers=headers)[0], 403)
+
     def test_sync_fully_enriched_catalog_makes_no_fab_call(self):
         payload = storage.read_document(self.destination)
         payload["items"][0]["engine_versions"] = ["5.8"]
         payload["items"][0]["enriched_at"] = "2026-01-01T00:00:00+00:00"
+        payload["items"][0]["details_at"] = "2026-01-01T00:00:00+00:00"
         storage.persist_document(self.destination, payload)
         with patch("fab_library_viewer.operations.import_launcher", return_value={"added": 0, "updated": 1}):
             with patch("fab_library_viewer.operations.fetch_listing", side_effect=AssertionError("Already enriched")) as fetch:
@@ -2116,6 +2374,7 @@ class ViewerServerTests(unittest.TestCase):
                     self.assertEqual(tag.result(timeout=1)[0], 200)
                     self.assertEqual(self.post("/api/collections", {"action": "create", "name": "During sync"})[0], 200)
                     self.assertEqual(self.post("/api/collections/items", {"name": "During sync", "add": [FIRST]})[0], 200)
+                    self.assertEqual(self.post("/api/note", {"listing_id": FIRST, "note": "During sync"})[0], 200)
                     get = executor.submit(self.request, "GET", "/api/catalog")
                     self.assertEqual(get.result(timeout=1)[0], 200)
                     self.assertFalse(sync.done())
@@ -2124,6 +2383,7 @@ class ViewerServerTests(unittest.TestCase):
                 self.assertEqual(sync.result(timeout=3)[0], 200)
         item = storage.read_document(self.destination)["items"][0]
         self.assertEqual(item["user_tags"], ["During sync"])
+        self.assertEqual(item["user_note"], "During sync")
         self.assertEqual(item["collections"], ["During sync"])
         self.assertEqual(storage.read_document(self.destination)["collections"], ["During sync"])
         self.assertEqual(item["engine_versions"], ["5.8"])
@@ -2231,6 +2491,47 @@ class FabListingTests(unittest.TestCase):
         self.assertEqual(result["listing_type"], "3d-model")
         self.assertEqual(result["distribution_method"], "asset_pack")
         self.assertTrue(all(value in ("", []) for value in fab_listing.build_listing_metadata({}, None).values()))
+
+    def test_listing_details_strip_markup_pick_gallery_sizes_and_apply_limits(self):
+        main = "https://media.fab.com/640.png"
+        fallback = "https://cdn1.epicgames.com/480.png"
+        listing = dict(
+            self.listing, description="<p>One &amp; two</p><p>Next<br>line</p>"
+                                      "<script>hidden</script>&lt;b&gt;" + "x" * 4100,
+            medias=[
+                {"type": "video", "images": [{"url": main, "width": 640}]},
+                {"type": "image", "images": [
+                    {"url": "https://media.fab.com/big.png", "width": 1280},
+                    {"url": "https://bad.invalid/preview.png", "width": 640},
+                    {"url": main, "width": 640},
+                    {"url": "https://media.fab.com/too-small.png", "width": 500},
+                ]},
+                {"images": [{"url": "https://media.fab.com/small.png", "width": 320},
+                            {"url": fallback, "width": 480}]},
+                {"images": [{"url": "https://media.fab.com@foreign.invalid/reject.png", "width": 800}]},
+                *[{"images": [{"url": f"https://media.fab.com/{index}.png", "width": 900}]} for index in range(9)],
+            ],
+            licenses=[{"name": "a" * 120}, *[{"name": str(index)} for index in range(10)]],
+            publishedAt="2026-01-02T03:04:05.1Z", ratings={"averageRating": 4.5, "total": 9}, isAiGenerated=True,
+        )
+        details = fab_listing.build_listing_metadata(listing, None)
+        expected_prefix = "One & two\nNext\nline\n"
+        self.assertEqual(details["description"], expected_prefix + "x" * (4000 - len(expected_prefix)))
+        self.assertEqual(details["media_urls"], [main, fallback, *[f"https://media.fab.com/{index}.png" for index in range(6)]])
+        self.assertEqual(details["licenses"], ["a" * 100, *map(str, range(7))])
+        self.assertEqual(details["published_at"], listing["publishedAt"])
+        self.assertEqual((details["rating_average"], details["rating_count"], details["is_ai_generated"]), (4.5, 9, True))
+
+    def test_invalid_listing_details_use_neutral_values(self):
+        for average, count in ((-1, -1), (5.1, 4.0), (float("nan"), "1"), (True, True), ("3", None)):
+            with self.subTest(average=average):
+                result = fab_listing.build_listing_metadata(dict(
+                    self.listing, description=47, medias=[{}, None], licenses=[{"name": 1}, []],
+                    publishedAt="2026-02-30T03:04:05Z", ratings={"averageRating": average, "total": count},
+                    isAiGenerated="true",
+                ), None)
+                self.assertEqual({field: result[field] for field in fab_listing.DETAIL_FIELDS},
+                                 {field: storage.DETAIL_DEFAULTS[field] for field in fab_listing.DETAIL_FIELDS})
 
     def test_concurrent_tag_group_requests_are_fetched_once(self):
         with patch("fab_library_viewer.fab_listing._get_json", return_value=self.groups) as get:

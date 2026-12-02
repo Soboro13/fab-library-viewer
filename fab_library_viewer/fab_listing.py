@@ -13,7 +13,10 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 from functools import lru_cache
+from html.parser import HTMLParser
+from itertools import islice
 from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urlsplit
 
@@ -29,6 +32,12 @@ UUID_RE = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I
 )
 ENGINE_RE = re.compile(r"^UE_(\d+)\.(\d+)")
+DETAIL_FIELDS = ("description", "media_urls", "licenses", "published_at", "rating_average",
+                 "rating_count", "is_ai_generated")
+HTML_TAG = re.compile(r"</?[a-zA-Z][^<>]*>|<!--[\s\S]*?-->")
+MAX_DESCRIPTION = 4000
+MAX_MEDIA = MAX_LICENSES = 8
+MAX_LICENSE = 100
 
 _last_request = 0.0
 _tag_group_lock = threading.Lock()
@@ -54,6 +63,116 @@ def safe_thumbnail_url(value):
     if parts.scheme == "https" and host in THUMBNAIL_HOSTS and parts.netloc.casefold() in (host, f"{host}:443"):
         return value
     return ""
+
+
+class _DescriptionParser(HTMLParser):
+    _breaks = {
+        "address", "article", "blockquote", "br", "div", "h1", "h2", "h3", "h4",
+        "h5", "h6", "hr", "li", "ol", "p", "pre", "section", "table", "tr", "ul",
+    }
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.hidden = None
+
+    def handle_starttag(self, tag, attrs):
+        if self.hidden is None:
+            if tag in ("script", "style"):
+                self.hidden = tag
+            elif tag in self._breaks:
+                self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag == self.hidden:
+            self.hidden = None
+        elif self.hidden is None and tag in self._breaks:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if self.hidden is None:
+            self.parts.append(data)
+
+
+def clean_description(value):
+    return HTML_TAG.sub("", value)[:MAX_DESCRIPTION]
+
+
+def safe_media_urls(values):
+    return list(islice(filter(None, map(safe_thumbnail_url, values)), MAX_MEDIA))
+
+
+def clean_licenses(values):
+    return list(islice(filter(None, (value.strip()[:MAX_LICENSE] for value in values)), MAX_LICENSES))
+
+
+def iso_timestamp(value):
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}"
+        r"(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?", value
+    ):
+        return ""
+    # Python 3.9 accepts three or six fractional digits.
+    normalized = re.sub(r"\.([0-9]+)", lambda m: "." + m[1][:6].ljust(6, "0"), value)
+    try:
+        datetime.fromisoformat(normalized.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return value
+
+
+def _gallery_urls(medias):
+    if not isinstance(medias, list):
+        return []
+    urls = []
+    for media in medias:
+        if not isinstance(media, dict) or media.get("type", "image") != "image":
+            continue
+        images = media.get("images")
+        if not isinstance(images, list):
+            continue
+        choices = []
+        for image in images:
+            if not isinstance(image, dict):
+                continue
+            width = image.get("width")
+            url = safe_thumbnail_url(image.get("url"))
+            if type(width) is int and width > 0 and url:
+                choices.append((width, url))
+        if choices:
+            _, url = min(choices, key=lambda choice: (choice[0] < 640, abs(choice[0] - 640)))
+            urls.append(url)
+            if len(urls) == MAX_MEDIA:
+                break
+    return urls
+
+
+def _listing_details(listing):
+    details = {}
+    if "description" in listing:
+        parser = _DescriptionParser()
+        if isinstance(listing["description"], str):
+            parser.feed(listing["description"])
+            parser.close()
+        text = "\n".join(line.strip() for line in "".join(parser.parts).splitlines() if line.strip())
+        details["description"] = clean_description(text)
+    if "medias" in listing:
+        details["media_urls"] = _gallery_urls(listing["medias"])
+    if "licenses" in listing:
+        licenses = listing["licenses"] if isinstance(listing["licenses"], list) else []
+        details["licenses"] = clean_licenses(
+            entry["name"] for entry in licenses if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+        )
+    if "publishedAt" in listing:
+        details["published_at"] = iso_timestamp(listing["publishedAt"])
+    if "ratings" in listing:
+        ratings = listing["ratings"] if isinstance(listing["ratings"], dict) else {}
+        average, count = ratings.get("averageRating"), ratings.get("total")
+        details["rating_average"] = average if type(average) in (int, float) and 0 <= average <= 5 else 0
+        details["rating_count"] = count if type(count) is int and count >= 0 else 0
+    if "isAiGenerated" in listing:
+        details["is_ai_generated"] = listing["isAiGenerated"] is True
+    return details
 
 
 class FabListingError(RuntimeError):
@@ -183,6 +302,7 @@ def build_listing_metadata(
             group_ids[group["category"]].update(tag["uid"] for tag in group.get("tags") or [] if tag.get("uid"))
     tech_details = (formats or {}).get("techDetails") or {}
     return {
+        **_listing_details(listing),
         "listing_id": uid,
         "listing_url": f"https://www.fab.com/listings/{uid}" if uid else "",
         "title": str(listing.get("title") or ""),

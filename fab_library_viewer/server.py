@@ -11,6 +11,7 @@ import re
 import socket
 import threading
 import webbrowser
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from time import monotonic
@@ -20,7 +21,7 @@ from uuid import UUID
 from . import operations as ops
 from .fab_listing import THUMBNAIL_HOSTS
 from .storage import (
-    CatalogError, CatalogInputError, ListingNotFoundError, blank_catalog,
+    CatalogError, CatalogInputError, ListingNotFoundError, backup_catalog, blank_catalog,
     catalog_summary, ensure_catalog, persist_document, project_catalog, read_document,
 )
 
@@ -105,7 +106,8 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
         catalog = read_document(catalog_path)
         ensure_catalog(catalog)
         catalog = project_catalog(catalog)
-        return {"summary": catalog_summary(catalog), "collections": catalog["collections"], "items": catalog["items"]}
+        ops.mark_removal_paths(catalog["items"])
+        return {"summary": catalog_summary(catalog, catalog_path), "collections": catalog["collections"], "items": catalog["items"]}
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self) -> None:
@@ -115,10 +117,12 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
         def log_message(self, *args: Any) -> None:
             pass
 
-        def _reply(self, status: int, body: bytes, content_type: str) -> None:
+        def _reply(self, status: int, body: bytes, content_type: str, *, filename: str = "") -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            if filename:
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Security-Policy", content_security_policy(body if content_type.startswith("text/html") else None))
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -194,10 +198,17 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
                         with catalog_lock:
                             payload = snapshot()
                         self._json(200, payload)
+                    elif path == "/api/backup":
+                        with catalog_lock:
+                            raw_catalog = catalog_path.read_bytes()
+                        self._reply(200, raw_catalog, "application/json",
+                                    filename=f"fab-library-catalog-{date.today():%Y%m%d}.json")
                     else:
                         self._json(404, {"error": "Route not found."})
                     return
-                if not collection_route and path not in ("/api/tags", "/api/sync", "/api/enrich-manual", "/api/open-folder", "/api/uninstall"):
+                if not collection_route and path not in (
+                    "/api/tags", "/api/note", "/api/sync", "/api/enrich-manual", "/api/open-folder", "/api/uninstall",
+                ):
                     self._json(404, {"error": "Route not found."})
                     return
                 body = self._body(ops.MAX_MANUAL_REQUEST_BYTES if path == "/api/enrich-manual" else MAX_REQUEST_BYTES)
@@ -212,6 +223,9 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
                         except (KeyError, TypeError, ValueError, AttributeError) as exc:
                             raise CatalogInputError("listing_id must be a Fab UUID.") from exc
                         payload = {"item": ops.update_user_tags(catalog_path, uid, body.get("add", []), body.get("remove", []))}
+                elif path == "/api/note":
+                    with catalog_lock:
+                        payload = {"item": ops.update_user_note(catalog_path, body.get("listing_id"), body.get("note"))}
                 elif path == "/api/open-folder":
                     status, payload = ops.open_catalog_folder(catalog_path, body.get("listing_id"), file_lock=catalog_lock)
                     self._json(status, payload)
@@ -219,7 +233,7 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
                 elif path == "/api/uninstall":
                     with ops.installation_slot() as acquired:
                         if not acquired:
-                            self._json(409, {"error": "Another cache update is in progress. Try again.", "code": "unsafe_path"})
+                            self._json(409, {"error": "Another cache update is in progress. Try again.", "code": "cache_busy"})
                             return
                         status, payload = ops.uninstall_catalog_item(
                             catalog_path, body.get("listing_id"), body.get("confirm_path"), file_lock=catalog_lock,
@@ -235,8 +249,10 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
                         raise CatalogInputError("enrich_limit must be a positive integer.")
                     with sync_lock:
                         with ops.installation_slot(wait=True), catalog_lock:
+                            backup = backup_catalog(catalog_path)
                             imported = ops.import_launcher(catalog_path, ops.DEFAULT_LAUNCHER_DB, ops.DEFAULT_CATALOG_CACHE)
-                        enriched = ops.enrich_catalog(catalog_path, limit=enrich_limit, deferred_ids=deferred_enrichment, file_lock=catalog_lock)
+                        enriched = ops.enrich_catalog(catalog_path, limit=enrich_limit, deferred_ids=deferred_enrichment,
+                                                      file_lock=catalog_lock, include_details=True)
                         with catalog_lock:
                             summary = snapshot()["summary"]
                         payload = {
@@ -248,6 +264,7 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
                             },
                             "remaining": enriched["remaining"],
                             "summary": summary,
+                            "backup": {**backup, "error": public_description(backup["error"])},
                         }
                 self._json(200, payload)
             except ops.CollectionError as exc:
@@ -256,6 +273,8 @@ def create_view_server(catalog_path: Path, port: Optional[int]) -> ThreadingHTTP
                 payload = {"error": str(exc)}
                 if path == "/api/enrich-manual":
                     payload["code"] = getattr(exc, "code", "unexpected_shape")
+                if path == "/api/note":
+                    payload["code"] = "invalid_note"
                 if collection_route:
                     payload["code"] = getattr(exc, "code", "invalid_request")
                 self._json(400, payload)

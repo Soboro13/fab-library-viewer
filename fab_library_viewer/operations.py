@@ -19,11 +19,12 @@ from typing import Any, Optional
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from .fab_listing import FabListingError, build_listing_metadata, fetch_listing, get_tag_groups, safe_thumbnail_url
+from .fab_listing import DETAIL_FIELDS, FabListingError, build_listing_metadata, fetch_listing, get_tag_groups, safe_thumbnail_url
 from .storage import (
     CatalogError, CatalogInputError, ListingNotFoundError, MAX_COLLECTION_NAME_LENGTH,
-    MAX_COLLECTIONS, asset_key, blank_catalog, clean_collection_name, collection_names,
-    ensure_catalog, fab_id, persist_document, project_catalog, read_document, upgrade_document,
+    DETAIL_DEFAULTS, MAX_COLLECTIONS, MAX_USER_NOTE, asset_key, blank_catalog, clean_collection_name, collection_names,
+    ensure_catalog, fab_id, needs_listing_details, persist_document, project_catalog, read_document, upgrade_document,
+    valid_user_note,
 )
 
 
@@ -141,6 +142,23 @@ def resolve_local_directory(directory: Path, *, allow_leaf_junction=True, missin
                 raise NotADirectoryError(str(part))
         else:
             return directory, info
+
+
+def mark_removal_paths(items: list[dict[str, Any]]) -> None:
+    """Show where removal really deletes when VaultCache is reached through a junction."""
+    if os.name != "nt":
+        return
+    root = local_installation_path(str(DEFAULT_LAUNCHER_DB.parent.parent))
+    try:
+        resolved = root and resolve_local_directory(root, missing_ok=True)[0]
+    except (OSError, ValueError, RuntimeError):
+        return
+    if not resolved or resolved == root:
+        return
+    for item in items:
+        saved = item.get("local_path") and local_installation_path(item["local_path"])
+        if saved and saved.parent == root:
+            item["removal_path"] = str(resolved / saved.name)
 
 
 def installation_exists(location: Optional[str]) -> bool:
@@ -300,7 +318,7 @@ def import_launcher(catalog_path: Path, launcher_db: Path, catalog_cache: Path =
                     if item["listing_id"] in launcher_ids:
                         previous[field] = value
                     continue
-                if field in ("user_tags", "collections", "enriched_at", "enrich_note") or not value:
+                if field in DETAIL_DEFAULTS or field in ("user_tags", "collections", "enriched_at", "enrich_note") or not value:
                     continue
                 if field == "category" and previous.get(field):
                     continue
@@ -317,6 +335,15 @@ def import_launcher(catalog_path: Path, launcher_db: Path, catalog_cache: Path =
     return {"added": added, "updated": updated}
 
 
+def enrichment_updates(item, collections, metadata):
+    updates = {field: value for field, value in metadata.items()
+               if field in DETAIL_FIELDS or (field in ENRICH_FIELDS and value)}
+    cleaned = project_catalog({"collections": collections, "items": [{**item, **updates}]})
+    ensure_catalog(cleaned)
+    asset = cleaned["items"][0]
+    return {field: asset[field] for field in updates if field in DETAIL_FIELDS or asset[field]}
+
+
 def save_enrichment(catalog_path: Path, item: dict[str, Any], updates: dict[str, Any],
                     note: str = "", file_lock: Any = None) -> dict[str, Any]:
     lock = file_lock if file_lock is not None else nullcontext()
@@ -326,11 +353,17 @@ def save_enrichment(catalog_path: Path, item: dict[str, Any], updates: dict[str,
         if current is None:
             raise ListingNotFoundError(f"Listing disappeared during enrichment: {item['listing_id']}")
         # A late refusal must not undo a manual import completed during the request.
-        if note and current["enriched_at"] != item["enriched_at"] and not current["enrich_note"]:
+        if note and not current["enrich_note"] and (
+            current["enriched_at"], current["details_at"]
+        ) != (item["enriched_at"], item["details_at"]):
             return current
-        current.update({field: value for field, value in updates.items() if field in ENRICH_FIELDS and value})
+        current.update(updates)
+        stamp = datetime.now(timezone.utc).isoformat()
         current["enrich_note"] = note
-        current["enriched_at"] = datetime.now(timezone.utc).isoformat()
+        if not note or not current["enriched_at"]:
+            current["enriched_at"] = stamp
+        if not note:
+            current["details_at"] = stamp
         ensure_catalog(latest)
         persist_document(catalog_path, latest)
         return current
@@ -338,7 +371,7 @@ def save_enrichment(catalog_path: Path, item: dict[str, Any], updates: dict[str,
 
 def enrich_catalog(catalog_path: Path, *, all_items: bool = False, listing_id: str = "",
                    limit: Optional[int] = None, deferred_ids: Optional[set[str]] = None,
-                   file_lock: Any = None) -> dict[str, Any]:
+                   file_lock: Any = None, include_details: bool = False) -> dict[str, Any]:
     if limit is not None and (type(limit) is not int or limit < 1):
         raise CatalogInputError("Enrichment limit must be a positive integer.")
     lock = file_lock if file_lock is not None else nullcontext()
@@ -346,15 +379,20 @@ def enrich_catalog(catalog_path: Path, *, all_items: bool = False, listing_id: s
         catalog = project_catalog(read_document(catalog_path))
         ensure_catalog(catalog)
     uid = fab_id(listing_id) if listing_id else None
+
+    def pending(item):
+        return item["listing_id"] and (not item["enriched_at"] or (include_details and needs_listing_details(item)))
+
     selected = [
         item for item in catalog["items"] if item["listing_id"]
         and (uid is None or item["listing_id"] == uid)
-        and (all_items or uid or not item["enriched_at"])
+        and (all_items or uid or pending(item))
     ]
     if uid and not selected:
         raise ListingNotFoundError(f"Listing not found in catalog: {uid}")
-    if deferred_ids is not None:
-        selected.sort(key=lambda item: item["listing_id"] in deferred_ids)
+    if include_details or deferred_ids is not None:
+        deferred = deferred_ids if deferred_ids is not None else set()
+        selected.sort(key=lambda item: (item["listing_id"] in deferred, include_details and bool(item["enriched_at"])))
     succeeded = consecutive = 0
     failures: list[dict[str, str]] = []
     last_reason = stop_reason = ""
@@ -364,10 +402,8 @@ def enrich_catalog(catalog_path: Path, *, all_items: bool = False, listing_id: s
             metadata = fetch_listing(item["listing_id"])
             if not isinstance(metadata, dict):
                 raise CatalogError("Listing metadata must be an object.")
-            updates = {field: metadata[field] for field in ENRICH_FIELDS if metadata.get(field)}
-            cleaned = project_catalog({"collections": catalog["collections"], "items": [{**item, **updates}]})
-            ensure_catalog(cleaned)
-            save_enrichment(catalog_path, item, {field: cleaned["items"][0][field] for field in updates if cleaned["items"][0][field]}, file_lock=lock)
+            updates = enrichment_updates(item, catalog["collections"], metadata)
+            save_enrichment(catalog_path, item, updates, file_lock=lock)
             if deferred_ids is not None:
                 deferred_ids.discard(item["listing_id"])
             succeeded += 1
@@ -397,7 +433,7 @@ def enrich_catalog(catalog_path: Path, *, all_items: bool = False, listing_id: s
     with lock:
         catalog = project_catalog(read_document(catalog_path))
         ensure_catalog(catalog)
-    remaining = [item for item in catalog["items"] if item["listing_id"] and not item["enriched_at"]]
+    remaining = [item for item in catalog["items"] if pending(item)]
     if deferred_ids is not None and remaining and all(item["listing_id"] in deferred_ids for item in remaining):
         stop_reason = stop_reason or "Only failed products remain. Retry synchronization to try them again."
         deferred_ids.clear()
@@ -507,7 +543,9 @@ def enrich_manual(catalog_path: Path, listing_id: str, listing_json: str,
         metadata = build_listing_metadata(listing, formats)
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise ManualEnrichmentError("Unexpected product JSON structure.", "unexpected_shape") from exc
-    for value in metadata.values():
+    for field, value in metadata.items():
+        if field in DETAIL_FIELDS:
+            continue
         values = value if isinstance(value, list) else [value]
         if any(not isinstance(entry, str) for entry in values):
             raise ManualEnrichmentError("Unexpected metadata structure.", "unexpected_shape")
@@ -530,12 +568,7 @@ def enrich_manual(catalog_path: Path, listing_id: str, listing_json: str,
             metadata.update({field: classified[field] for field in ("style_tags", "feature_tags")})
         except (AttributeError, KeyError, TypeError, ValueError):
             pass
-    cleaned = project_catalog({
-        "collections": catalog["collections"],
-        "items": [{**item, **{field: metadata[field] for field in ENRICH_FIELDS}}],
-    })
-    ensure_catalog(cleaned)
-    updates = {field: cleaned["items"][0][field] for field in ENRICH_FIELDS if cleaned["items"][0][field]}
+    updates = enrichment_updates(item, catalog["collections"], metadata)
     return save_enrichment(catalog_path, item, updates, file_lock=lock)
 
 
@@ -556,6 +589,24 @@ def update_user_tags(catalog_path: Path, listing_id: str, add: list[str], remove
                 tags.pop(value.strip().casefold(), None)
             item["user_tags"] = sorted(tags.values(), key=str.casefold)
             if add or remove:
+                persist_document(catalog_path, catalog)
+            return item
+    raise ListingNotFoundError(f"Listing not found in catalog: {uid}")
+
+
+def update_user_note(catalog_path: Path, listing_id: str, note: str) -> dict[str, Any]:
+    try:
+        uid = str(UUID(listing_id))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise CatalogInputError("listing_id must be a Fab UUID.") from exc
+    if not valid_user_note(note):
+        raise CatalogInputError(f"Note must be text of at most {MAX_USER_NOTE} characters without control characters except LF.")
+    catalog = project_catalog(read_document(catalog_path))
+    ensure_catalog(catalog)
+    for item in catalog["items"]:
+        if item["listing_id"] == uid:
+            if item["user_note"] != note.strip():
+                item["user_note"] = note.strip()
                 persist_document(catalog_path, catalog)
             return item
     raise ListingNotFoundError(f"Listing not found in catalog: {uid}")

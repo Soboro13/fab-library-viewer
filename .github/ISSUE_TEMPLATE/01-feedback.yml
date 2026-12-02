@@ -42,8 +42,8 @@ body:
     id: python
     attributes:
       label: Python 버전
-      description: 터미널에서 `python --version`을 입력하면 나옵니다.
-      placeholder: "예: Python 3.13.1"
+      description: 파이썬 포함 ZIP으로 실행했다면 'ZIP'이라고 적어 주세요. 내 파이썬으로 실행했다면 터미널에서 `python --version`을 입력하면 나옵니다.
+      placeholder: "예: ZIP 또는 Python 3.13.1"
   - type: input
     id: assets
     attributes:
